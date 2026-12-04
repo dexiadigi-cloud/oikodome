@@ -1,0 +1,7 @@
+The Oikodome name, logo and wordmark are trademarks of Jeremiah Lee.
+All rights reserved.
+
+These brand assets are not covered by the GPL or any other open
+licence. You may not use them in a way that suggests a fork, build or
+product is endorsed by, affiliated with or is the original Oikodome
+extension without prior written permission.

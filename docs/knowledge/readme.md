@@ -1,0 +1,62 @@
+---
+{
+  "type": "Evidence",
+  "id": "readme",
+  "title": "README.md evidence",
+  "evidence": {
+    "path": "README.md",
+    "coverage": "source-reviewed",
+    "reviewed_at": "2026-10-18",
+    "reviewed_revision": "1f1ec19bfa8dcb544672429df77aa329841366e7",
+    "limits": "Source-reviewed against the manifest, preferences, update controls, MCP server and panel, release and CI workflows, maintenance tools and feature guides. External Scenario, GitHub and Blender pages were not checked. No live Scenario call, native Blender run or desktop interaction.",
+    "sources": [
+      ".github/workflows/blender-baseline.yml",
+      ".github/workflows/blender-os.yml",
+      ".github/workflows/pages.yml",
+      ".github/workflows/release-please.yml",
+      ".github/workflows/scorecard.yml",
+      "CONTRIBUTING.md",
+      "LICENSE",
+      "Makefile",
+      "SECURITY.md",
+      "SUPPORT.md",
+      "TRADEMARKS.md",
+      "docs/KNOWN_LIMITATIONS.md",
+      "docs/MCP.md",
+      "docs/PRIVACY.md",
+      "docs/RELEASING.md",
+      "docs/SDK_BUNDLE.md",
+      "docs/STUDIO_ADOPTION.md",
+      "docs/USER_GUIDE.md",
+      "docs/images/panel-image.png",
+      "docs/images/scenario-logo.png",
+      "scenario/LICENSE",
+      "scenario/blender/film.py",
+      "scenario/blender/film_review.py",
+      "scenario/blender/material_application.py",
+      "scenario/blender/media_application.py",
+      "scenario/blender/model_jobs.py",
+      "scenario/blender/panels.py",
+      "scenario/blender/panorama_lane.py",
+      "scenario/blender/studio.py",
+      "scenario/blender/updates.py",
+      "scenario/blender_manifest.toml",
+      "scenario/core/config.py",
+      "scenario/core/scene/spz.py",
+      "scenario/core/telemetry/relay.py",
+      "scenario/icons/README.md",
+      "scenario/mcp/cli.py",
+      "scenario/mcp/client_setup.py",
+      "scenario/mcp/protocol.py",
+      "scenario/mcp/sandbox.py",
+      "scenario/mcp/tools_scenario.py",
+      "scenario/prefs.py",
+      "tools/__main__.py",
+      "tools/build_docs_html.py",
+      "tools/docs_images.py"
+    ]
+  }
+}
+---
+
+Evidence for [the canonical document](../../README.md).

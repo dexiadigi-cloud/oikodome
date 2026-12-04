@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 Scenario Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Licence metadata for files that cannot carry an SPDX header. Validate with
+# `make lint-licence`. When an annotation matches several files, the last
+# matching table wins, so third-party overrides stay at the end.
+version = 1
+
+# First-party documentation, repository metadata, generated locks and the
+# Blender manifest, whose header awaits native extension validation.
+[[annotations]]
+path = [
+  "**/*.md",
+  "**/*.json",
+  "uv.lock",
+  "pnpm-lock.yaml",
+  "oikodome/blender_manifest.toml",
+  ".env.example",
+  ".gitignore",
+  ".lycheeignore",
+  ".nvmrc",
+  ".python-version",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Scenario Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# First-party images and media. oikodome/icons/README.md records the icon
+# origin; the social preview notice records how its artwork was generated.
+[[annotations]]
+path = [
+  "docs/images/**",
+  "oikodome/icons/**",
+  "tools/assets/**",
+  "tools/blank.blend",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Scenario Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Recorded and synthetic test fixtures; tests/fixtures/README.md documents them.
+[[annotations]]
+path = "tests/fixtures/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Scenario Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Shared Scenario agent skills, vendored unchanged and pinned in skills-lock.json.
+[[annotations]]
+path = [
+  ".agents/skills/pr-handle-comments/**",
+  ".agents/skills/pr-squash-message/**",
+  ".agents/skills/pr-summary/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Scenario Inc."
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Third party: adapted from the Contributor Covenant 2.1, published under CC BY 4.0.
+[[annotations]]
+path = "CODE_OF_CONDUCT.md"
+precedence = "override"
+SPDX-FileCopyrightText = ["Contributor Covenant contributors", "2026 Scenario Inc."]
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# Fork brand assets: the Oikodome name, logo and wordmark are Jeremiah
+# Lee's trademarks, not GPL material and not Scenario Inc. property.
+[[annotations]]
+path = [
+  "docs/images/oikodome-wordmark-black.png",
+  "docs/images/oikodome-wordmark-white.png",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Jeremiah Lee"
+SPDX-License-Identifier = "LicenseRef-Proprietary"

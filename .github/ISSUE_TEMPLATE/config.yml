@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Scenario Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: Project site
+    url: https://oikodome.si/
+    about: The project site. A public issue tracker opens with the first public release.
+  - name: Security report
+    url: https://oikodome.si/
+    about: Security problems are never public issues. See SECURITY.md; until a contact is published, hold the report and pass it through the release channel.
+  - name: User guide
+    url: https://oikodome.si/
+    about: Install, lanes, MCP server. A standalone handbook ships with each release.

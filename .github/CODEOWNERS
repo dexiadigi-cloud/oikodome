@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Scenario Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Code owners
+#
+# Request the maintainer's review on every pull request, and the platform team's
+# too for release files, repository automation, licence and security texts.
+# A later matching line replaces earlier owners, so each path line repeats the
+# maintainer. Owners must be on the same line; paths are root-anchored.
+#
+# This file defines requested reviewers, not permissions or required approvals.
+# The main - review ruleset currently does not require code-owner approval.
+# Changing that policy or team access is a separate repository-admin decision.
+# Requests use the CODEOWNERS file on the PR base branch; drafts request owners
+# when marked ready for review.
+
+# Every path
+*                                @hervenivon
+
+# Release version and changelog files (release-please owns release updates)
+/CHANGELOG.md                    @hervenivon @scenario-labs/platform
+/.release-please-manifest.json   @hervenivon @scenario-labs/platform
+/scenario/blender_manifest.toml  @hervenivon @scenario-labs/platform
+/scenario/__init__.py            @hervenivon @scenario-labs/platform
+
+# Release machinery and repository automation
+/release-please-config.json      @hervenivon @scenario-labs/platform
+/.github/workflows/              @hervenivon @scenario-labs/platform
+/.github/dependabot.yml          @hervenivon @scenario-labs/platform
+/.github/CODEOWNERS              @hervenivon @scenario-labs/platform
+
+# Licence and security texts
+/LICENSE                        @hervenivon @scenario-labs/platform
+/scenario/LICENSE               @hervenivon @scenario-labs/platform
+/SECURITY.md                     @hervenivon @scenario-labs/platform

@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Scenario Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Change request
+description: A missing capability, unclear guidance, or a workflow that costs more than it should
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public and permanent. Before you submit, remove API keys and secrets, signed asset URLs, team and project ids, e-mail addresses, and any unreleased project detail you do not want published.
+
+        Would rather not post in public? Hold the report and pass it through the release channel; see SUPPORT.md.
+
+        Requests for hosted-service features are out of scope for this fork; this tracker is for the extension and its local MCP server.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to get done, and what stops you today? Describe the goal, not the solution.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Plugin panel (UI, settings, scene tools)
+        - Endpoint behaviour
+        - MCP tools (an agent talking to the local server)
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do now
+      description: The current workaround and what it costs, in steps or minutes.
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like instead
+      description: Optional. A shape you have in mind, and any alternative you already rejected and why.
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: How often this comes up and who it affects. Say if it blocks you outright.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues for a duplicate.
+          required: true
+        - label: This request contains no keys, tokens, signed asset URLs or personal data.
+          required: true

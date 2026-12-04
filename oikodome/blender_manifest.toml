@@ -1,0 +1,41 @@
+schema_version = "1.0.0"
+
+# Fork note: renamed once, pre-release, from upstream's "scenario" id
+# (see RENAME-PLAN.md in the project folder). Final from here: Blender
+# scopes preferences and saved scene data by this id.
+id = "oikodome"
+version = "0.14.1"
+name = "Oikodome"
+tagline = "AI scene blockout and prompt tools on your own AI endpoint"
+maintainer = "Jeremiah Lee <dexiadigi@gmail.com>"
+type = "add-on"
+website = "https://oikodome.si/"
+tags = ["3D View", "Material", "Import-Export"]
+blender_version_min = "5.0.0"
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Scenario Inc."]
+
+# Pinned in wheel-lock.json; staged by tools/wheel_bundle.py. httpx only.
+platforms = ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+wheels = [
+  "./wheels/anyio-4.15.1-py3-none-any.whl",
+  "./wheels/certifi-2026.7.22-py3-none-any.whl",
+  "./wheels/h11-0.16.0-py3-none-any.whl",
+  "./wheels/httpcore-1.0.9-py3-none-any.whl",
+  "./wheels/httpx-0.28.1-py3-none-any.whl",
+  "./wheels/idna-3.19-py3-none-any.whl",
+  "./wheels/typing_extensions-4.16.0-py3-none-any.whl",
+]
+
+[permissions]
+network = "Your configured endpoint (local server or public API)"
+files = "Save generated media to disk and import it into the scene"
+clipboard = "Copy asset ids, errors and MCP setup; paste into the prompt"
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/.git/",
+  "/*.zip",
+  ".DS_Store",
+]

@@ -1,0 +1,21 @@
+#:schema https://developers.openai.com/codex/config-schema.json
+# SPDX-FileCopyrightText: 2026 Scenario Inc.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Shared repository defaults. Codex loads this file only for trusted projects.
+# AGENTS.md holds shared conventions; .claude/CLAUDE.md links to it.
+# Model selection and machine-specific settings remain in user configuration.
+
+web_search = "live"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+network_access = true
+
+# Enable after starting the extension's MCP server in an isolated Blender profile.
+# See AGENTS.md for paid-action authorization.
+[mcp_servers.oikodome-blender]
+url = "http://127.0.0.1:9876/mcp"
+enabled = false
+required = false
