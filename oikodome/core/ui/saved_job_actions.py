@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Saved-job action descriptors shared by native result surfaces. No bpy.
 
-`ModelJobs.actions()` alone decides which explicit follow-ups a saved job
-offers, and MCP `job_status` reports the same action names. `describe()` turns
-one projected job view into ordered descriptors: label, icon, operator and the
-operator properties. The sidebar Jobs and Generations panels, Studio pages that
-reuse them, and later the compact composer, draw and dispatch these descriptors
-instead of keeping their own branches.
+A saved job view's `recovery_actions` alone decides which explicit follow-ups
+it offers, and MCP `job_status` reports the same action names. `describe()`
+turns one projected job view into ordered descriptors: label, icon, operator
+and the operator properties. The sidebar Jobs and Generations panels, Studio
+pages that reuse them, and later the compact composer, draw and dispatch these
+descriptors instead of keeping their own branches.
 
 A descriptor grants nothing. Its operator rechecks its context token and saved
 revision or review, and opens its own confirmation or destination review where
@@ -28,7 +28,7 @@ Read-only playback controls (Play video, Play in Blender, Play audio, Stop
 audio, Waveform and Open in system player) are not job actions: they never
 change the job, the scene or spending. They follow the view's saved state,
 downloaded media types and the audio its owner plays instead of
-``ModelJobs.actions``, and MCP ``job_status`` does not report them; no MCP tool
+the view's actions, and MCP ``job_status`` does not report them; no MCP tool
 launches a desktop player or plays audio.
 """
 
@@ -60,32 +60,32 @@ LABELS = {
 }
 
 # Actions the native recovery operator dispatches, with their groups, in its
-# enum order. All but cancel_prepared use ModelJobs.control, the command behind
-# MCP recover_local_job; cancel_prepared shares MCP cancel_prepared_job's command.
+# enum order. They run through runtime.control_model_job, except
+# cancel_prepared, which runs through runtime.cancel_prepared_job. Actions
+# with no session-owned command stay out until one exists: stopping a
+# download needs its worker task, retrying a receipt needs its failed
+# outcome, and reading prompt text needs a view to show it in.
 RECOVERY_GROUPS = {
     "refresh": "recover",
     "resume": "recover",
     "cancel": "cancel",
     "cancel_prepared": "cancel",
     "recover_download": "recover",
-    "stop_download": "cancel",
-    "retry_receipt": "receipt",
     "mark_reviewed": "recover",
     "find_cloud_job": "recover",
-    "read_prompt_text": "recover",
 }
 RECOVERY_ACTIONS = tuple(RECOVERY_GROUPS)
 # Recovery actions only the user takes in Blender. Marking an unconfirmed request
 # reviewed lets an identical one through, and linking a cloud job to it settles
 # which job it created, so MCP neither lists nor accepts either.
 # MCP reads saved prompt text with its own read_prompt_result tool instead.
-NATIVE_ONLY = frozenset({"mark_reviewed", "link_cloud_job", "read_prompt_text"})
+NATIVE_ONLY = frozenset({"mark_reviewed", "link_cloud_job"})
 COPY_OPERATOR = "oikodome.copy_text"
 # Characters of a read prompt text shown above its Copy control.
 PROMPT_PREVIEW = 160
 # Opens the native candidate choice for an unconfirmed submission.
 LINK_OPERATOR = "oikodome.link_cloud_job"
-# Status rows offered as ModelJobs actions; their decisions use their own commands.
+# Status rows offered as saved-job actions; their decisions use their own commands.
 STATUS_ACTIONS = {
     "review_step": ("Workflow waits for your decision", "INFO"),
 }
@@ -105,7 +105,7 @@ SINGLE_APPLY = {
 }
 # Offered alone on an applied job, these do not reuse its results.
 NOT_REUSE = frozenset({"restore_world", "retry_receipt"})
-# The Render Video first-frame review; ModelJobs projects its accepted assets.
+# The Render Video first-frame review; the saved view lists its accepted assets.
 FIRST_FRAME_OPERATOR = "oikodome.use_saved_first_frame"
 # Display names of the saved model formats `import_model` can offer.
 MODEL_FORMATS = {
@@ -174,7 +174,7 @@ class WorkflowSteps:
 class SavedJobAction:
     """One saved-job control, or a status row when `operator` is None.
 
-    `key` is unique within one view. `action` is the ModelJobs and MCP action
+    `key` is unique within one view. `action` is the recovery or MCP action
     name, a native playback control name, or empty for a row about the whole
     view and for a form prefill. `group` is recover, cancel, apply, receipt,
     decide, prefill, playback or status. `properties` are the operator's
@@ -218,8 +218,8 @@ def _duration(seconds):
 def candidate_text(candidate):
     """The (title, detail) lines describing one listed cloud job; display only.
 
-    `candidate` is a `reconcile.CloudCandidate` as a dict, as `ModelJobs`
-    projects it. Nothing here suggests the job is this request's.
+    `candidate` is a `reconcile.CloudCandidate` as a dict, as
+    `runtime.cloud_lookup` projects it. Nothing here suggests the job is this request's.
     """
     seconds = candidate.get("seconds_after_claim")
     if seconds is not None:
@@ -336,8 +336,8 @@ def _blockout(review, job):
 def _import_units(view, action, job):
     """One control per importable unit, in classified order; the first is primary.
 
-    `view.meta["import_units"]` holds (key, format, primary) rows that ModelJobs
-    projects from the saved manifest. Numbering counts every saved asset.
+    `view.meta["import_units"]` holds (key, format, primary) rows that the saved
+    view projects from the saved manifest. Numbering counts every saved asset.
     """
     numbers = {asset_id: index for index, asset_id in enumerate(view.asset_ids, 1)}
     items = []

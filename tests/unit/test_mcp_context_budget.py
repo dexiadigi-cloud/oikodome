@@ -30,9 +30,9 @@ SPEC = importlib.util.spec_from_file_location("mcp_tool_sizes", ROOT / "tools/mc
 sizer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sizer)
 
-# Measured for 20 tools (11 scene tools, 9 local job tools): 19,928 characters
-# in total, about 4,982 tokens at four characters per token.
-TOTAL_BUDGET = 20_200
+# Measured for 21 tools (11 scene tools, 10 local job tools): 20,399 characters
+# in total, about 5,100 tokens at four characters per token.
+TOTAL_BUDGET = 20_500
 # A budget that the total undercuts by more than this fraction is lowered, so a
 # trim is not silently spent by a later addition.
 TOTAL_SLACK = 0.03

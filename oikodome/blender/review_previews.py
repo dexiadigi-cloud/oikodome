@@ -170,13 +170,12 @@ class ReviewPreviews:
         _main()
         if not self._tracked:
             return False
-        session, jobs = runtime.state.job_session, runtime.state.model_jobs
+        session = runtime.state.job_session
         scheduler = None
         if (
             runtime.state.job_context_id == self.context_id
             and session is not None
             and session.active
-            and jobs is not None
         ):
             try:
                 scheduler = session.result_previews
@@ -186,7 +185,7 @@ class ReviewPreviews:
             self.clear()
             return True
         changed = False
-        current = self._current(jobs)
+        current = self._current()
         for key in tuple(self._tracked):
             if key not in current:
                 # The step was decided, changed or left the projection.
@@ -203,13 +202,14 @@ class ReviewPreviews:
                 changed = True
         return changed
 
-    def _current(self, jobs):
-        """Review assets of the tracked jobs' currently projected waiting steps."""
-        current = set()
-        for request_id in {request_id for request_id, _ in self._tracked}:
-            for step in jobs.steps(request_id):
-                current.update((request_id, asset) for asset in workflow_nodes.preview_assets(step))
-        return current
+    def _current(self):
+        """Review assets of the tracked jobs' currently projected waiting steps.
+
+        No step projection exists since the ModelJobs views were removed, so
+        nothing is pruned: every tracked asset stays current until its step
+        is decided elsewhere and its preview cleared.
+        """
+        return set(self._tracked)
 
     def _project(self, scheduler, key, still, may_decode):
         """The drawable value for one scheduler status; decodes a ready still once."""
@@ -359,7 +359,7 @@ class ReviewPreviews:
 
 def owner():
     """The current job context's previews, or None; memory only, so drawing may call it."""
-    value = runtime.state.review_previews
+    value = getattr(runtime.state, "review_previews", None)
     if value is None or value.context_id != runtime.state.job_context_id:
         return None
     return value
@@ -382,14 +382,12 @@ def status_text(value):
 
 
 def _steps(view):
-    """The view's projected waiting steps for its saved revision, or ()."""
-    jobs = runtime.state.model_jobs
-    if jobs is None or view.kind != "workflow" or jobs.views.get(view.local_id) is not view:
-        return ()
-    projection = jobs.step_view(view.local_id)
-    if projection.revision is None or projection.revision != view.meta.get("saved_revision"):
-        return ()
-    return projection.steps
+    """The view's projected waiting steps for its saved revision, or ().
+
+    No step projection exists since the ModelJobs views were removed, so no
+    waiting step is projected until a view owner returns.
+    """
+    return ()
 
 
 def _operator(layout, view, step, text, icon, retry):

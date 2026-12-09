@@ -3,7 +3,7 @@
 """The local MCP job tools, rebuilt from source like the server sends them.
 
 The handlers need Blender, so this suite pins the contract an agent sees:
-the nine tool names in registration order, their required arguments, the
+the ten tool names in registration order, their required arguments, the
 estimate/approve pairing, and the approval wording (show the request and
 the exact cost, approve only on the user's explicit approval, never
 repeat an uncertain submission). End-to-end handler proof lives in the
@@ -23,6 +23,7 @@ LOCAL_TOOLS = [
     "approve_blockout",
     "estimate_prompt",
     "approve_prompt",
+    "discard_quote",
     "list_local_jobs",
     "job_status",
     "prepare_blockout_plan",
@@ -66,6 +67,7 @@ def test_local_tool_required_arguments():
     ]
     assert entries["blockout_plan_status"]["inputSchema"]["required"] == ["context_id", "review_id"]
     assert entries["apply_blockout_plan"]["inputSchema"]["required"] == ["context_id", "review_id"]
+    assert entries["discard_quote"]["inputSchema"]["required"] == ["quote_id"]
 
 
 def test_no_local_tool_description_names_a_hosted_service():

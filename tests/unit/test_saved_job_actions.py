@@ -127,8 +127,8 @@ def test_recovery_controls_dispatch_the_recovery_operator_with_their_action():
     for action, group in (
         ("cancel_prepared", "cancel"),
         ("recover_download", "recover"),
-        ("stop_download", "cancel"),
-        ("retry_receipt", "receipt"),
+        ("mark_reviewed", "recover"),
+        ("find_cloud_job", "recover"),
     ):
         state = "prepared" if action == "cancel_prepared" else "downloading"
         assert rows(sja.describe(view((action,), state), CONTEXT, TYPES)) == [
@@ -137,6 +137,13 @@ def test_recovery_controls_dispatch_the_recovery_operator_with_their_action():
     assert sja.LABELS["cancel_prepared"] == "Cancel prepared job"
     assert sja.LABELS["cancel"] == "Cancel generation"
     assert sja.LABELS["stop_download"] == "Stop download"
+
+
+def test_removed_recovery_actions_have_no_saved_job_control():
+    # No session-owned command exists for these yet, so no view may offer them.
+    for action in ("stop_download", "retry_receipt", "read_prompt_text"):
+        with pytest.raises(ValueError, match="No saved-job control"):
+            sja.describe(view((action,), "downloading"), CONTEXT, TYPES)
 
 
 def test_waiting_workflow_step_is_a_status_row_before_the_recovery_controls():
@@ -556,8 +563,8 @@ def test_applied_results_show_reuse_only_with_a_reuse_action():
         "NONE",
         dict(JOB, asset_id="", purpose="restore_world"),
     )
-    only_restore = sja.describe(view(("restore_world", "retry_receipt"), "applied"), CONTEXT, TYPES)
-    assert rows(only_restore) == [restore, recover("retry_receipt", "receipt")]
+    only_restore = sja.describe(view(("restore_world",), "applied"), CONTEXT, TYPES)
+    assert rows(only_restore) == [restore]
     reuse = sja.describe(
         view(("import_images", "restore_world"), "applied", (("a", "image/png"),)),
         CONTEXT,
@@ -1009,11 +1016,10 @@ def test_unconfirmed_submission_offers_lookup_link_and_review_with_its_lookup_no
 def test_read_prompt_text_offers_a_preview_and_a_copy_control_for_each_text():
     long = "word " * 60
     items = sja.describe(
-        view(("read_prompt_text",), "succeeded", prompt_texts=("A copper kettle", long)),
+        view((), "succeeded", prompt_texts=("A copper kettle", long)),
         CONTEXT,
         TYPES,
     )
-    assert items[0].label == "Read prompt text" and items[0].operator == sja.RECOVER_OPERATOR
     copies = [item for item in items if item.operator == sja.COPY_OPERATOR]
     assert [dict(item.properties)["text"] for item in copies] == ["A copper kettle", long]
     assert [item.label for item in copies] == ["Copy prompt text (1)", "Copy prompt text (2)"]

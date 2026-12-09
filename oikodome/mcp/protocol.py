@@ -238,7 +238,10 @@ def handle_message(message, registry, server_info, executor=None, observer=None)
         spec = registry.get(name) if isinstance(name, str) else None
         if spec is None:
             return _error(msg_id, INVALID_PARAMS, f"Unknown tool: {name}")
-        arguments = params.get("arguments") or {}
+        if "arguments" not in params or params.get("arguments") is None:
+            arguments = {}
+        else:
+            arguments = params["arguments"]
         started = time.monotonic()
         try:
             arguments = _check_arguments(spec, arguments)

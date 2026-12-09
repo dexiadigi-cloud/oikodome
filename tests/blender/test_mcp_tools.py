@@ -1,20 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Scenario Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
-import json
 import os
 import tempfile
 import unittest
 
 import bpy
 import imbuf
-from helpers import FIXTURES, reset_scene, submodule
+from helpers import reset_scene, submodule
 
 
 class McpToolsTests(unittest.TestCase):
     def setUp(self):
         reset_scene()
         self.tb = submodule("mcp.tools_blender")
-        self.ts = submodule("mcp.tools_scenario")
         self.sandbox = submodule("mcp.sandbox")
         bpy.ops.mesh.primitive_cube_add(location=(1, 2, 3))
         bpy.context.active_object.name = "Crate"
@@ -179,97 +177,18 @@ class McpToolsTests(unittest.TestCase):
         self.tb.set_frame({"frame": 42})
         self.assertEqual(bpy.context.scene.frame_current, 42)
 
-    def test_list_models_and_schema_use_loaded_catalog(self):
-        runtime = submodule("blender.runtime")
-        catalog = submodule("core.api.catalog")
-        handlers = submodule("blender.handlers")
-        runtime.state.reset()
-        rec = catalog.ModelRecord.from_api(
-            json.loads((FIXTURES / "models" / "model_patina-material.json").read_text())["model"]
-        )
-        handlers.dispatch(("catalog", {"privacy": "public", "records": [rec], "detailed": [rec]}))
-        listed = self.ts.list_models({"lane": "material"})
-        self.assertEqual(listed["models"][0]["id"], "model_patina-material")
-        schema = self.ts.model_schema({"model_id": "model_patina-material"})
-        self.assertIn("maps", [p["name"] for p in schema["parameters"]])
-        self.assertTrue(any(s.name == "generate" for s in self.ts.SPECS))
-        self.assertTrue(any(s.name == "scene_summary" for s in self.tb.SPECS))
-
-    def test_schema_and_validation_treat_undeclared_siblings_as_never_defined(self):
-        runtime = submodule("blender.runtime")
-        catalog = submodule("core.api.catalog")
-        handlers = submodule("blender.handlers")
-        runtime.state.reset()
-        mini = catalog.ModelRecord.from_api(
-            json.loads(
-                (FIXTURES / "models" / "model_bytedance-seedance-2-0-mini.json").read_text()
-            )["model"]
-        )
-        # Synthetic, shaped like a live video-extension schema whose prompt rule
-        # names an image input the schema does not declare.
-        extend = catalog.ModelRecord.from_api(
-            {
-                "id": "model_fixture-extend",
-                "type": "custom",
-                "capabilities": ["video2video"],
-                "inputs": [
-                    {
-                        "name": "prompt",
-                        "label": "Prompt",
-                        "type": "string",
-                        "prompt": True,
-                        "required": {"ifNotDefined": {"image": {}}},
-                    },
-                    {"name": "video", "type": "file", "kind": "video", "required": True},
-                ],
-            }
-        )
-        records = [mini, extend]
-        handlers.dispatch(
-            ("catalog", {"privacy": "public", "records": records, "detailed": records})
-        )
-        required = {
-            p["name"]: p["required"]
-            for p in self.ts.model_schema({"model_id": mini.id})["parameters"]
-        }
-        self.assertNotIn("lastFrameImage", required)
-        self.assertFalse(required["image"])
-        record, body = self.ts._body_for(mini.id, {"prompt": "fixture"})
-        self.assertEqual((record.id, body["prompt"]), (mini.id, "fixture"))
-        self.assertNotIn("image", body)
-        required = {
-            p["name"]: p["required"]
-            for p in self.ts.model_schema({"model_id": extend.id})["parameters"]
-        }
-        self.assertEqual(required, {"prompt": True, "video": True})
-        with self.assertRaisesRegex(ValueError, "Prompt is required"):
-            self.ts._body_for(extend.id, {"video": "clip"})
-        self.assertEqual(
-            self.ts._body_for(extend.id, {"video": "clip", "prompt": "fixture"})[1],
-            {"prompt": "fixture", "video": "clip"},
-        )
-
-    def test_list_models_reports_the_picker_experimental_status(self):
-        runtime = submodule("blender.runtime")
-        catalog = submodule("core.api.catalog")
-        handlers = submodule("blender.handlers")
-        runtime.state.reset()
-        records = [
-            catalog.ModelRecord.from_api(
-                {"id": model_id, "name": name, "type": "custom", "capabilities": capabilities}
-            )
-            for model_id, name, capabilities in (
-                ("model_speech-studio", "Speech Studio", ["txt2audio", "audio2txt"]),
-                ("model_music", "Music", ["txt2audio"]),
-            )
-        ]
-        handlers.dispatch(
-            ("catalog", {"privacy": "public", "records": records, "detailed": records})
-        )
-        listed = {item["id"]: item for item in self.ts.list_models({"lane": "audio"})["models"]}
-        self.assertEqual(
-            listed["model_speech-studio"]["capability_status"],
-            "Experimental: speech-to-text in testing",
-        )
-        self.assertEqual(listed["model_music"]["capability_status"], "")
-        self.assertNotIn("status", listed["model_music"])
+    def test_select_objects_reports_outside_layer_objects_as_missing(self):
+        # An object linked only to a collection the scene does not use is
+        # in bpy.data.objects but never in the current view layer.
+        hidden = bpy.data.collections.new("Hidden")
+        outside = bpy.data.objects.new("Outside", None)
+        hidden.objects.link(outside)
+        self.assertIn("Outside", bpy.data.objects)
+        self.assertNotIn(outside, list(bpy.context.view_layer.objects))
+        result = self.tb.select_objects({"names": ["Crate", "Outside", "Missing"]})
+        self.assertEqual(result, {"selected": ["Crate"], "missing": ["Missing", "Outside"]})
+        self.assertTrue(bpy.data.objects["Crate"].select_get())
+        self.assertEqual(bpy.context.view_layer.objects.active.name, "Crate")
+        cleared = self.tb.select_objects({"names": ["Outside"]})
+        self.assertEqual(cleared, {"selected": [], "missing": ["Outside"]})
+        self.assertFalse(bpy.data.objects["Crate"].select_get())

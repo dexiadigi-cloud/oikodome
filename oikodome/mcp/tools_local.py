@@ -85,14 +85,24 @@ def _approve_done(item):
 
 def approve_blockout(args):
     jobs = runtime.ensure_mcp_jobs()
-    item = jobs.approve(args["quote_id"], approved_cost=args["approved_cost"])
+    item = jobs.approve(
+        args["quote_id"], approved_cost=args["approved_cost"], expected_kind="blockout"
+    )
     return DeferredTool(item.task.result, _finish_item(jobs, item, _approve_done))
 
 
 def approve_prompt(args):
     jobs = runtime.ensure_mcp_jobs()
-    item = jobs.approve(args["quote_id"], approved_cost=args["approved_cost"])
+    item = jobs.approve(
+        args["quote_id"], approved_cost=args["approved_cost"], expected_kind="prompt"
+    )
     return DeferredTool(item.task.result, _finish_item(jobs, item, _approve_done))
+
+
+def discard_quote(args):
+    jobs = runtime.ensure_mcp_jobs()
+    item = jobs.discard(args["quote_id"])
+    return {"quote_id": item.identifier, "state": "discarded"}
 
 
 def list_local_jobs(args):
@@ -274,6 +284,18 @@ SPECS = (
             ["quote_id", "approved_cost"],
         ),
         approve_prompt,
+    ),
+    ToolSpec(
+        "discard_quote",
+        (
+            "Drop one unsubmitted quote from estimate_blockout or estimate_prompt, freeing its place.\n"
+            "Args:\n"
+            "  - quote_id: required string, from an estimate tool.\n"
+            "Returns: quote_id and state discarded. The quote can no longer be approved. Only a READY quote can be discarded; an active submission is never discarded.\n"
+            "Local only."
+        ),
+        _schema({"quote_id": {"type": "string"}}, ["quote_id"]),
+        discard_quote,
     ),
     ToolSpec(
         "list_local_jobs",

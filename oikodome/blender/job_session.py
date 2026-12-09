@@ -90,6 +90,9 @@ def _changed(message, *, recorded=False):
 _sessions = set()
 _sessions_lock = threading.Lock()
 _registered = False
+# Seconds before the reaper retries a shutdown that kept its session for a
+# pending film or upload-capture cleanup.
+_SHUTDOWN_RETRY_DELAY = 5.0
 
 
 def _main_thread():
@@ -245,6 +248,7 @@ class JobSession:
         self._material_receipts = WeakKeyDictionary()
         self._film_review_receipts = WeakKeyDictionary()
         self._film_cleanup_retry_at = 0.0
+        self._upload_cleanup_retry_at = 0.0
         self._upload_captures = {}
         self._mesh_sources = {}
         self._history_revision = 0
@@ -633,6 +637,11 @@ class JobSession:
             raise OriginUnavailable("Use a quote from this session")
         self._resolve(quote.origin)
         return self._coordinator.prepare_quote(quote)
+
+    def quote_expired(self, quote):
+        """True when the quote can no longer be prepared by this session."""
+        _main_thread()
+        return self._coordinator.quote_expired(quote)
 
     def prepare(self, estimate, *, origin):
         """Use the origin captured with inputs before requesting the estimate."""
@@ -2031,11 +2040,25 @@ class JobSession:
                 # The export thread has stopped, so its private staging can be removed.
                 self.film_export.close()
                 self.film_case_study.close()
-                if self._coordinator.film_review_cleanup_pending:
-                    self._film_cleanup_retry_at = time.monotonic() + 5.0
-                else:
+                if not self._retained_after_shutdown():
                     with _sessions_lock:
                         _sessions.discard(self)
+
+    def _retained_after_shutdown(self):
+        """Whether shutdown keeps this session registered for a later retry.
+
+        Film review cleanup and failed upload-capture cleanup both keep the
+        owner: the reaper retries them after a bounded delay instead of
+        dropping the session that owns the pending retry.
+        """
+        retained = False
+        if self._coordinator.film_review_cleanup_pending:
+            self._film_cleanup_retry_at = time.monotonic() + _SHUTDOWN_RETRY_DELAY
+            retained = True
+        if self._upload_captures:
+            self._upload_cleanup_retry_at = time.monotonic() + _SHUTDOWN_RETRY_DELAY
+            retained = True
+        return retained
 
 
 def _session_snapshot():
@@ -2058,6 +2081,7 @@ def _reap_inactive():
             if (
                 not session._active
                 and time.monotonic() >= session._film_cleanup_retry_at
+                and time.monotonic() >= session._upload_cleanup_retry_at
                 and all(task.done() for task, _ in session._pending)
                 # A preview SDK read or transfer can outlast its cancellation;
                 # never let shutdown join it on Blender's main thread.

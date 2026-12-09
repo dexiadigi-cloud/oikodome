@@ -235,8 +235,6 @@ class OIKODOME_OT_recover_job(bpy.types.Operator):
             if self.action == "mark_reviewed"
             else "Looking in cloud history; nothing is submitted"
             if self.action == "find_cloud_job"
-            else "Stopping the download; Resume download starts it again"
-            if self.action == "stop_download"
             else "Recovery requested; no new generation was submitted"
         )
         return {"FINISHED"}
@@ -255,10 +253,8 @@ _LINK_ITEMS = []
 
 
 def link_candidates(request_id):
-    """The cloud candidates ModelJobs projected for this saved job; reads memory only."""
-    owner = runtime.state.model_jobs
-    view = owner.views.get(request_id) if owner is not None else None
-    return tuple(view.meta.get("cloud_candidates", ())) if view is not None else ()
+    """The cloud candidates found for this saved job; reads memory only."""
+    return runtime.cloud_lookup(request_id)[1]
 
 
 def _link_items(self, context):
@@ -283,12 +279,11 @@ class OIKODOME_OT_link_cloud_job(bpy.types.Operator):
     job_id: EnumProperty(name="Cloud job", items=_link_items, options={"SKIP_SAVE"})
 
     def invoke(self, context, event):
-        owner = runtime.state.model_jobs
-        view = owner.views.get(self.request_id) if owner is not None else None
+        revision, candidates = runtime.cloud_lookup(self.request_id)
         if (
-            not link_candidates(self.request_id)
+            not candidates
             or self.context_id != runtime.state.job_context_id
-            or view.meta.get("saved_revision") != self.expected_revision
+            or revision != self.expected_revision
         ):
             self.report({"ERROR"}, "The cloud candidates changed; find them again")
             return {"CANCELLED"}
@@ -1238,11 +1233,13 @@ class OIKODOME_OT_use_saved_first_frame(bpy.types.Operator):
 
 
 def workflow_steps(record):
-    """The owner's in-memory step projection for one of its workflow views, or None."""
-    jobs = runtime.state.model_jobs
-    if jobs is None or record.kind != "workflow" or jobs.views.get(record.local_id) is not record:
-        return None
-    return jobs.step_view(record.local_id)
+    """The owner's in-memory step projection for one of its workflow views, or None.
+
+    No step projection exists since the ModelJobs views were removed: the
+    session owns recovery state, not workflow views, so no waiting step is
+    projected until a view owner returns.
+    """
+    return None
 
 
 def result_actions(record):
@@ -1305,6 +1302,9 @@ CLASSES = (
 
 
 def register():
+    missing = runtime.check_recovery_interface()
+    if missing:
+        raise RuntimeError("Oikodome recovery interface is incomplete: " + ", ".join(missing))
     for cls in CLASSES:
         bpy.utils.register_class(cls)
 

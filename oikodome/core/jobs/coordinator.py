@@ -1387,6 +1387,26 @@ class JobCoordinator:
         with self._request_guard(origin):
             pass
 
+    def quote_expired(self, quote):
+        """True when the quote can no longer be prepared by this coordinator.
+
+        A foreign quote, a quote from another scope, a consumed quote, a
+        quote whose estimate another connection owns, or a quote past its
+        lifetime is expired. This is the same validity prepare_quote
+        enforces, without consuming anything, so a driver can retire a
+        dead quote instead of holding its place forever.
+        """
+        if (
+            not isinstance(quote, OriginQuote)
+            or quote.scope != self.scope
+            or self._quotes.get(id(quote)) is not quote
+            or not self._adapter.owns_estimate(quote.estimate)
+        ):
+            return True
+        now = self._clock()
+        expires_at = quote.estimate.issued_at + self._ttl
+        return not math.isfinite(now) or now < quote.estimate.issued_at or now >= expires_at
+
     def prepare_quote(self, quote):
         """Persist one chosen quote without rebinding it to a newer scene revision."""
         if not isinstance(quote, OriginQuote):
@@ -1612,12 +1632,22 @@ class JobCoordinator:
                     self._refuse_unconfirmed_twin(prepared.estimate)
                     self._validate_mesh_bindings(intent.mesh_sources)
                     self._validate_composition(prepared.composition, reserved=True)
-                    self._store.transition(
+                    # The twin check and the claim run in one store write
+                    # transaction: a second coordinator that passed its own
+                    # earlier check cannot claim the same work after this one.
+                    _updated, twin = self._store.claim_submitting(
                         intent.request_id,
                         expected_revision=current.revision,
-                        state=JobState.SUBMITTING,
+                        operation=intent.operation,
+                        target_id=intent.target_id,
+                        payload_sha256=intent.payload_sha256,
+                        reviewed=frozenset(self._reviewed),
                         claimed_at=claim_time(self._wall_clock()),
                     )
+                    if twin is not None:
+                        raise DuplicateRequestError(
+                            twin.intent.request_id, sending=twin.state == JobState.SUBMITTING
+                        )
                     claimed = True
                     self._sending.add(intent.request_id)
 

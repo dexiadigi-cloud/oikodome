@@ -142,3 +142,65 @@ def test_initialize_guidance_routes_plan_application_through_review():
     assert "never repeat an uncertain submission" in INSTRUCTIONS
     reference = (ROOT / "docs/MCP.md").read_text()
     assert "\n### Local job tools (your endpoint, run on Blender's main thread)\n" in reference
+
+
+# Contract fixtures whose module imports must stay current (recommendation 21,
+# narrowed to a registry check): the MCP test files and their shared helper.
+CONTRACT_FIXTURES = (
+    "tests/blender/helpers.py",
+    "tests/blender/test_mcp_tools.py",
+    "tests/blender/test_mcp_contracts.py",
+    "tests/blender/test_blockout_jobs.py",
+    "tests/blender/test_prompt_tools.py",
+)
+# Modules a contract fixture may load through helpers.submodule.
+CURRENT_MCP_MODULES = {"tools_blender", "tools_local", "protocol", "server", "sandbox"}
+
+
+def _registered_arguments():
+    """Registered tool name -> its argument names, from the tool source contracts."""
+    return {
+        tool["name"]: set(tool["properties"])
+        for _, relative in generator.GROUPS
+        for tool in generator.parse_specs(ROOT / relative)
+    }
+
+
+def test_handwritten_local_server_mapping_matches_the_registry():
+    """Every call in the handwritten Local server mapping names a registered tool.
+
+    The reverse of the generated-block check above: the generated table proves
+    every registered tool is documented, this proves no documented call drifts
+    from the registry, in name or in arguments. Only the oikodome-blender
+    column is checked; the hosted column names another server's tools.
+    """
+    doc = (ROOT / "docs/MCP.md").read_text()
+    section = doc.split("## Local server", 1)[1].split("## Troubleshooting", 1)[0]
+    registered = _registered_arguments()
+    calls = []
+    for line in section.splitlines():
+        if not line.startswith("|") or line.startswith("| ---"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or cells[0] == "Concept":
+            continue
+        calls.extend(re.findall(r"`([a-z_]+)\(([^`]*)\)`", cells[1]))
+    assert calls, "the Local server mapping lists no tool calls"
+    for name, args in calls:
+        assert name in registered, f"{name} is not a registered tool"
+        listed = {arg.strip() for arg in args.split(",") if arg.strip()}
+        assert listed <= registered[name], (
+            f"{name} lists arguments the registry does not have: "
+            f"{sorted(listed - registered[name])}"
+        )
+
+
+def test_contract_fixtures_import_current_modules():
+    """No contract fixture imports the retired Scenario module."""
+    for relative in CONTRACT_FIXTURES:
+        text = (ROOT / relative).read_text()
+        assert "tools_scenario" not in text, f"{relative} still imports the retired module"
+        imported = set(re.findall(r'submodule\("mcp\.([a-z_]+)"\)', text))
+        assert imported <= CURRENT_MCP_MODULES, (
+            f"{relative} imports unexpected MCP modules: {sorted(imported - CURRENT_MCP_MODULES)}"
+        )

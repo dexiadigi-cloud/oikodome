@@ -6,7 +6,7 @@ Entry point of the extension. Imports of bpy stay inside register/unregister
 so that `oikodome.core` is importable from plain Python (unit tests, tooling).
 """
 
-__version__ = "0.14.1"  # x-release-please-version
+__version__ = "0.14.2"  # x-release-please-version
 
 
 def register():

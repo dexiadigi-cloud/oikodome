@@ -1013,43 +1013,51 @@ def assert_finished_without_download(test, request_id):
     """Check a finished job whose text is read without a download after Inspect saved jobs.
 
     Prompt Spark, Translate and Blockout jobs keep the saved state `succeeded`.
-    With Online Access off, the real panels must list the job in Generations,
-    neither count nor draw it in Jobs and draw no offline line, and MCP
-    `job_status` must report no delivery or offline hold. Returns the view and
-    that status.
+    With Online Access off, the real Jobs panel must count no active job, draw
+    no job row and no offline line, and MCP `job_status` must report the job
+    succeeded with no delivery hold. There is no Generations panel anymore:
+    a finished job is listed nowhere in Jobs. Returns the view and that status.
     """
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
     runtime = submodule("blender.runtime")
     panels = submodule("blender.panels")
-    tools = submodule("mcp.tools_scenario")
+    tools = submodule("mcp.tools_local")
+    protocol = submodule("mcp.protocol")
     with online_access(False):
         test.assertEqual(bpy.ops.oikodome.inspect_saved_jobs(), {"FINISHED"})
-        view = runtime.state.model_jobs.views[request_id]
-        header, jobs, generations, listed = draw_job_panels()
-        status = tools.job_status({"job_id": request_id})
-        offline = set(panels.SHARED_OFFLINE_TEXT.values())
+        view = next(row for row in runtime.state.jobs_view if row.local_id == request_id)
+        header, jobs = MagicMock(), MagicMock()
+        store = runtime.state.job_store
+        with (
+            patch.object(store, "get", side_effect=AssertionError("Store read in draw")),
+            patch.object(store, "records", side_effect=AssertionError("Store read in draw")),
+        ):
+            panels.OIKODOME_PT_jobs.draw_header(SimpleNamespace(layout=header), bpy.context)
+            panels.OIKODOME_PT_jobs.draw(SimpleNamespace(layout=jobs), bpy.context)
+        status = tools.job_status({"request_id": request_id})
+        if isinstance(status, protocol.DeferredTool):
+            # A finished prompt job resolves its saved prompts on a worker;
+            # the read is local, so waiting for it needs no main-thread pump.
+            status = status.finish(status.run())
+        drawn = drawn_texts(header, jobs)
         header.label.assert_called_once()
         # One comparison, so a regression reports every visible symptom at once.
         test.assertEqual(
             {
-                "view": (view.meta["saved_state"], view.status, view.is_terminal),
+                "view": (view.meta["stored_state"], view.status, view.is_terminal),
                 "header": header.label.call_args.kwargs["text"],
                 "jobs_rows": jobs.box.call_count,
-                "in_generations": any(row is view for row in listed),
-                "offline_lines": offline & set(drawn_texts(header, jobs, generations)),
-                "mcp": (
-                    status["status"],
-                    status["delivery_paused"],
-                    status["delivery_active"],
-                    status["delivery_offline"],
-                ),
+                "offline_lines": {text for text in drawn if "offline" in text.lower()},
+                "mcp": (status["state"], status["request_id"]),
             },
             {
                 "view": ("succeeded", "succeeded", True),
                 "header": "Jobs",
                 "jobs_rows": 0,
-                "in_generations": True,
                 "offline_lines": set(),
-                "mcp": ("succeeded", True, False, False),
+                "mcp": ("succeeded", request_id),
             },
         )
         jobs.label.assert_any_call(text="No job running", icon="CHECKMARK")

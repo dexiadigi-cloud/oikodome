@@ -239,6 +239,43 @@ def test_null_arguments_are_omitted_arguments():
     assert len(calls) == 1
 
 
+def test_falsy_non_object_arguments_never_reach_the_handler():
+    """Consolidated review item 10: `params.get("arguments") or {}` turned
+    [], false, 0 and "" into {}, so malformed calls ran with defaults."""
+    reg, calls = protocol.Registry(), []
+    reg.add(
+        protocol.ToolSpec(
+            "record",
+            "Records its arguments",
+            {"type": "object", "properties": {}},
+            calls.append,
+        )
+    )
+
+    def call(arguments):
+        params = {"name": "record"}
+        if arguments is not ...:
+            params["arguments"] = arguments
+        return protocol.handle_message(
+            {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": params},
+            reg,
+            INFO,
+        )
+
+    for arguments in ([], False, 0, ""):
+        reply = call(arguments)
+        assert reply["result"]["isError"] is True
+        assert reply["result"]["content"][0]["text"] == (
+            "ValueError: Tool arguments must be a JSON object"
+        )
+    assert calls == []
+    # Omitted and null arguments still default to an empty object.
+    for arguments in (..., None):
+        reply = call(arguments)
+        assert reply["result"].get("isError") is not True
+    assert calls == [{}, {}]
+
+
 def test_image_results_and_executor_hook():
     reg = registry()
     shot = protocol.handle_message(

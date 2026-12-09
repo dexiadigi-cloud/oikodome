@@ -18,7 +18,7 @@ import pytest
 
 from oikodome.core.api.llm_client import LLMConfig
 from oikodome.core.api.local_adapter import LLM_MODEL_ID, LocalAdapter
-from oikodome.core.jobs.coordinator import JobCoordinator
+from oikodome.core.jobs.coordinator import DuplicateRequestError, JobCoordinator
 from oikodome.core.jobs.store import JobOrigin, JobScope, JobState, JobStore
 from oikodome.core.scene import blockout
 
@@ -198,3 +198,52 @@ def test_failed_refresh_keeps_the_provider_cause(tmp_path):
     )
     assert snapshot.record.state == JobState.FAILED
     assert snapshot.record.error == "endpoint refused the model"
+
+
+def _two_identical_prepared(tmp_path):
+    plan = make_plan(20)
+    llm = FakeLLM([json.dumps(plan)])
+    coordinator, adapter = make_coordinator(tmp_path, llm)
+    instruction = blockout.instruction("a walled courtyard with a well", "exterior", "human")
+    first = coordinator.prepare_quote(
+        coordinator.quote_model(LLM_MODEL_ID, {"instruction": instruction}, origin=ORIGIN)
+    )
+    second = coordinator.prepare_quote(
+        coordinator.quote_model(LLM_MODEL_ID, {"instruction": instruction}, origin=ORIGIN)
+    )
+    scope = JobScope(adapter.base_url, adapter.account_id, adapter.project_id, adapter.team_id)
+    store = JobStore(tmp_path / "jobs.sqlite3", scope)
+    in_flight = store.transition(
+        first.intent.request_id,
+        expected_revision=0,
+        state=JobState.SUBMITTING,
+    )
+    return coordinator, first, second, in_flight
+
+
+def test_identical_second_submission_is_refused_while_first_is_sending(tmp_path):
+    coordinator, _first, second, _in_flight = _two_identical_prepared(tmp_path)
+    with pytest.raises(DuplicateRequestError):
+        coordinator.submit(
+            second,
+            origin=ORIGIN,
+            operation="model",
+            target_id=LLM_MODEL_ID,
+            payload=second.estimate.payload,
+        )
+
+
+def test_reviewed_twin_lets_the_second_submission_through(tmp_path):
+    coordinator, first, second, in_flight = _two_identical_prepared(tmp_path)
+    coordinator.mark_unconfirmed_reviewed(
+        first.intent.request_id, expected_revision=in_flight.revision
+    )
+    record = coordinator.submit(
+        second,
+        origin=ORIGIN,
+        operation="model",
+        target_id=LLM_MODEL_ID,
+        payload=second.estimate.payload,
+    )
+    assert record.state == JobState.REMOTE
+    assert record.intent.request_id == second.intent.request_id

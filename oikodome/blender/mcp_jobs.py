@@ -122,19 +122,49 @@ class McpJobs:
         self.actions[item.identifier] = item
         return item
 
+    def _retire_expired_quotes(self):
+        """Drop READY quotes the session can no longer prepare.
+
+        An abandoned estimate stays READY forever: the poll loop skips
+        it and only terminal entries are evicted, so without this the
+        registry fills and no new estimate is possible. Approval already
+        refuses a retired quote, because it is no longer in the registry.
+        """
+        for key in [
+            key
+            for key, item in self.actions.items()
+            if item.phase == "READY" and self.session.quote_expired(item.quote)
+        ]:
+            self.actions.pop(key)
+
     def _check_capacity(self):
         if len(self.actions) >= MAX_ACTIONS:
+            self._retire_expired_quotes()
             for key in [k for k, item in self.actions.items() if item.phase in {"DONE", "ERROR"}]:
                 self.actions.pop(key)
         if len(self.actions) >= MAX_ACTIONS:
             raise OikodomeError(0, "Finish an existing MCP job action first")
 
+    def discard(self, identifier):
+        """Drop one unsubmitted READY quote; active or uncertain work is never discarded."""
+        item = self.actions.get(identifier)
+        if item is None:
+            raise OikodomeError(0, "Use a fresh MCP quote; inspect existing jobs before continuing")
+        if item.phase != "READY":
+            raise OikodomeError(0, "Only an unsubmitted quote can be discarded")
+        self.actions.pop(identifier)
+        return item
+
     # -- approval ---------------------------------------------------------
 
-    def approve(self, identifier, *, approved_cost):
+    def approve(self, identifier, *, approved_cost, expected_kind):
         item = self.actions.get(identifier)
         if item is None or item.phase != "READY" or item.quote is None:
             raise OikodomeError(0, "Use a fresh MCP quote; inspect existing jobs before continuing")
+        if item.kind != expected_kind:
+            raise OikodomeError(
+                0, f"Quote {identifier} is for a {item.kind} request, not a {expected_kind} request"
+            )
         self._binding(item)
         if approved_cost != item.cost or not self._online():
             raise OikodomeError(0, "Approve the unchanged exact cost while online")

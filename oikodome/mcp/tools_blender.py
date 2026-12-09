@@ -201,15 +201,17 @@ def _selection():
 
 def select_objects(args):
     names = set(args.get("names") or [])
+    members = selection.layer_objects(bpy.context.view_layer)
+    by_name = {obj.name: obj for obj in members}
     with file_state.marking("Oikodome MCP selection", _selection):
-        for obj in selection.layer_objects(bpy.context.view_layer):
+        for obj in members:
             obj.select_set(obj.name in names)
-        first = next((bpy.data.objects[n] for n in names if n in bpy.data.objects), None)
+        first = next((by_name[name] for name in names if name in by_name), None)
         if first is not None:
             bpy.context.view_layer.objects.active = first
     return {
-        "selected": sorted(names & set(bpy.data.objects.keys())),
-        "missing": sorted(names - set(bpy.data.objects.keys())),
+        "selected": sorted(names & set(by_name)),
+        "missing": sorted(names - set(by_name)),
     }
 
 

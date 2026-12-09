@@ -208,8 +208,9 @@ blender --background scene.blend --command oikodome_blender
 <p class="tool-family-note">Read, select, frame, capture, render, run Python.</p>
 </div>
 <div class="tool-family f-jobs">
-<p class="tool-family-head"><b>2</b> Jobs &amp; recovery</p>
+<p class="tool-family-head"><b>3</b> Jobs &amp; recovery</p>
 <ul>
+<li tabindex="0"><code>discard_quote</code></li>
 <li tabindex="0"><code>list_local_jobs</code></li>
 <li tabindex="0"><code>job_status</code></li>
 </ul>

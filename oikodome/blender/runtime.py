@@ -12,6 +12,7 @@ import os
 import pathlib
 import threading
 import uuid
+from dataclasses import asdict
 
 import bpy
 
@@ -60,6 +61,11 @@ class RuntimeState:
         self.mcp_online = None
         self.mcp_stopped_by_user = False  # Stop MCP server: online access changes keep it off.
         self.cli_handle = None
+        # Cloud listings for unconfirmed requests, by request ID: the saved
+        # revision, the worker task still listing (or None once drained) and
+        # the candidate dicts found, in listing order. The ModelJobs views
+        # that used to project candidates are gone; this is their replacement.
+        self.cloud_lookups = {}
 
     SESSION_ATTRS = (
         "mcp",
@@ -89,6 +95,7 @@ class RuntimeState:
         self.blockout_jobs = None
         self.image_jobs = None
         self.mcp_jobs = None
+        self.cloud_lookups = {}
 
 
 state = RuntimeState()
@@ -263,6 +270,120 @@ def local_job_recovery():
     """Inspect this endpoint's durable jobs; never replay work."""
     session = ensure_job_session()
     return state.job_context_id, session.recovery_plan()
+
+
+def _check_context(context_id):
+    """Refuse a saved-job command from a retired connection."""
+    if context_id != state.job_context_id:
+        raise OikodomeError(0, "The saved-job context changed; inspect saved jobs again")
+
+
+def cancel_prepared_job(context_id, request_id, expected_revision):
+    """Cancel one prepared local request; sends nothing to Oikodome."""
+    _check_context(context_id)
+    return ensure_job_session().cancel_prepared(request_id, expected_revision=expected_revision)
+
+
+# Recovery actions `control_model_job` dispatches, as session method names.
+# Actions with no session-owned command (stop a download, retry a receipt,
+# read prompt text) are absent on purpose: the recovery operator offers only
+# what this table supports, so an unavailable action is never offered.
+_CONTROL_ACTIONS = {
+    "refresh": "refresh_remote",
+    "resume": "download_results",
+    "cancel": "cancel_remote",
+    "recover_download": "recover_downloads",
+    "mark_reviewed": "mark_unconfirmed_reviewed",
+}
+
+
+def control_model_job(context_id, request_id, expected_revision, action):
+    """Run one supported recovery action on a saved job; never submits new work.
+
+    `find_cloud_job` queues a read-only cloud listing and records it for
+    `cloud_lookup`; the other actions queue or run their session command.
+    """
+    _check_context(context_id)
+    session = ensure_job_session()
+    if action == "find_cloud_job":
+        task = session.unconfirmed_candidates(request_id, expected_revision=expected_revision)
+        state.cloud_lookups[request_id] = {
+            "revision": expected_revision,
+            "task": task,
+            "candidates": (),
+        }
+        return task
+    method = _CONTROL_ACTIONS.get(action)
+    if method is None:
+        raise OikodomeError(
+            0, f"Recovery action {action!r} is not available; inspect the saved job again"
+        )
+    return getattr(session, method)(request_id, expected_revision=expected_revision)
+
+
+def link_cloud_job(context_id, request_id, expected_revision, job_id):
+    """Link one listed cloud job to an unconfirmed request; never submits."""
+    _check_context(context_id)
+    return ensure_job_session().link_unconfirmed(
+        request_id, expected_revision=expected_revision, remote_job_id=job_id
+    )
+
+
+def cloud_lookup(request_id):
+    """(saved revision, candidate dicts) from the last cloud lookup for this request.
+
+    A finished listing is drained here, on the main thread, and its candidates
+    stored; an unfinished one still reports no candidates. Returns (None, ())
+    with no lookup for the request, and drops a lookup whose listing failed or
+    whose session retired, so finding again starts clean.
+    """
+    lookup = state.cloud_lookups.get(request_id)
+    if lookup is None:
+        return None, ()
+    if lookup["task"] is not None:
+        session = state.job_session
+        if session is None or not session.active:
+            del state.cloud_lookups[request_id]
+            return None, ()
+        try:
+            completions = session.drain(task=lookup["task"])
+        except Exception:
+            del state.cloud_lookups[request_id]
+            return None, ()
+        if not completions:
+            return lookup["revision"], ()
+        lookup["task"] = None
+        try:
+            result = session.deliver(completions[0], lambda value, *_: value)
+            lookup["candidates"] = tuple(asdict(candidate) for candidate in result.candidates)
+        except Exception:
+            del state.cloud_lookups[request_id]
+            return None, ()
+    return lookup["revision"], lookup["candidates"]
+
+
+# Recovery controls the Jobs panel and operators need, as module attributes.
+RECOVERY_INTERFACE = (
+    "cancel_prepared_job",
+    "control_model_job",
+    "link_cloud_job",
+    "cloud_lookup",
+    "local_job_recovery",
+    "blockout_recovery",
+)
+# Runtime state the recovery controls read.
+RECOVERY_STATE_FIELDS = ("job_session", "job_context_id", "cloud_lookups")
+
+
+def check_recovery_interface():
+    """Names of required recovery exports and state fields that are missing.
+
+    The Jobs panel exposes recovery controls, so a missing export must fail
+    at startup instead of raising AttributeError during an interrupted job.
+    """
+    missing = [name for name in RECOVERY_INTERFACE if not callable(globals().get(name))]
+    missing += [name for name in RECOVERY_STATE_FIELDS if not hasattr(state, name)]
+    return tuple(missing)
 
 
 def ensure_prompt_jobs():

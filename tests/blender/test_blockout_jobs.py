@@ -29,7 +29,7 @@ class BlockoutJobsTests(unittest.TestCase):
         self.runtime = submodule("blender.runtime")
         self.blockout = submodule("blender.blockout")
         self.facade = submodule("blender.blockout_jobs")
-        self.mcp = submodule("mcp.tools_scenario")
+        self.mcp = submodule("mcp.tools_local")
         self.storage = submodule("core.jobs.store")
         self.enterContext(patch.object(self.runtime, "state", self.runtime.RuntimeState()))
         self.enterContext(online_access(True))
@@ -475,7 +475,9 @@ class BlockoutJobsTests(unittest.TestCase):
         self.assertEqual([row.asset.media_type for row in record.results], ["text/plain"])
         calls = len(self.calls)
         _, status = assert_finished_without_download(self, item.request_id)
-        self.assertEqual(status["actions"], ("recover_blockout",))
+        # The retired ModelJobs action projection is gone; the current MCP
+        # report carries no actions list, only the job's state and identity.
+        self.assertEqual((status["state"], status["request_id"]), ("succeeded", item.request_id))
         self.assertEqual(len(self.calls), calls)
         self.assertEqual(len(self.paid), 1)
 

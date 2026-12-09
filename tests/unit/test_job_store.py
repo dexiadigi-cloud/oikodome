@@ -389,7 +389,9 @@ def make_ready(store, intent, *, texture_role=None):
             store,
             record,
             state,
-            **({"remote_job_id": "remote"} if state == JobState.REMOTE else {}),
+            **(
+                {"remote_job_id": f"remote-{intent.request_id}"} if state == JobState.REMOTE else {}
+            ),
         )
     record = store.set_results(
         intent.request_id,
@@ -1144,3 +1146,120 @@ def test_row_without_a_failure_text_decodes_as_unknown_cause(store, tmp_path, in
     reopened = JobStore(path, intent.scope).get(intent.request_id)
     assert reopened.state == JobState.FAILED
     assert reopened.error is None
+
+
+def _twin_intent(intent, request_id):
+    return replace(intent, request_id=request_id)
+
+
+def _claim(store, record, intent, **kwargs):
+    return store.claim_submitting(
+        record.intent.request_id,
+        expected_revision=record.revision,
+        operation=intent.operation,
+        target_id=intent.target_id,
+        payload_sha256=intent.payload_sha256,
+        **kwargs,
+    )
+
+
+def test_claim_submitting_refuses_an_unconfirmed_twin_atomically(store, intent):
+    first = advance(store, store.create(intent), JobState.SUBMITTING)
+    second = store.create(_twin_intent(intent, "request-two"))
+    updated, twin = _claim(store, second, intent)
+    assert updated is None
+    assert twin.intent.request_id == first.intent.request_id
+    assert store.get("request-two").state == JobState.PREPARED
+
+
+def test_claim_submitting_claims_when_no_twin_exists(store, intent):
+    prepared = store.create(intent)
+    updated, twin = _claim(store, prepared, intent, claimed_at="2026-12-09T00:00:00.000Z")
+    assert twin is None
+    assert updated.state == JobState.SUBMITTING
+    assert updated.revision == prepared.revision + 1
+    assert updated.claimed_at == "2026-12-09T00:00:00.000Z"
+    assert store.get(intent.request_id) == updated
+
+
+def test_claim_submitting_honours_a_reviewed_twin(store, intent):
+    first = advance(store, store.create(intent), JobState.SUBMITTING)
+    second = store.create(_twin_intent(intent, "request-two"))
+    updated, twin = _claim(store, second, intent, reviewed={first.intent.request_id})
+    assert twin is None
+    assert updated.state == JobState.SUBMITTING
+
+
+def test_claim_submitting_rejects_a_changed_or_unprepared_request(store, intent):
+    prepared = store.create(intent)
+    with pytest.raises(StoreConflict):
+        _claim(store, replace(prepared, revision=prepared.revision + 1), intent)
+    canceled = advance(store, prepared, JobState.CANCELED)
+    with pytest.raises(StoreConflict):
+        _claim(store, canceled, intent)
+
+
+def test_two_connections_cannot_both_claim_identical_work(store, tmp_path, intent):
+    first = store.create(intent)
+    second = store.create(_twin_intent(intent, "request-two"))
+    barrier = Barrier(2)
+
+    def claim(request_id, revision):
+        connection = JobStore(tmp_path / "jobs.sqlite3", intent.scope)
+        barrier.wait(timeout=5)
+        return connection.claim_submitting(
+            request_id,
+            expected_revision=revision,
+            operation=intent.operation,
+            target_id=intent.target_id,
+            payload_sha256=intent.payload_sha256,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(
+            workers.map(
+                lambda item: claim(*item),
+                [
+                    (first.intent.request_id, first.revision),
+                    (second.intent.request_id, second.revision),
+                ],
+            )
+        )
+    assert sum(updated is not None for updated, _twin in results) == 1
+    assert sum(twin is not None for _updated, twin in results) == 1
+    states = {store.get("request-one").state, store.get("request-two").state}
+    assert states == {JobState.SUBMITTING, JobState.PREPARED}
+
+
+def test_remote_acknowledgement_rejects_another_holders_job(store, intent):
+    first = advance(store, store.create(intent), JobState.SUBMITTING)
+    first = advance(store, first, JobState.REMOTE, remote_job_id="remote-one")
+    second = advance(store, store.create(_twin_intent(intent, "request-two")), JobState.SUBMITTING)
+    with pytest.raises(StoreConflict, match="already saved here"):
+        advance(store, second, JobState.REMOTE, remote_job_id="remote-one")
+    assert store.get("request-two").state == JobState.SUBMITTING
+    assert store.get(intent.request_id).remote_job_id == "remote-one"
+    # Re-acknowledging the job this record already holds is not a conflict.
+    done = advance(store, first, JobState.SUCCEEDED, remote_job_id="remote-one")
+    assert done.remote_job_id == "remote-one"
+
+
+def test_remote_job_index_is_unique_and_duplicate_stores_are_preserved(store, tmp_path, intent):
+    path = tmp_path / "jobs.sqlite3"
+    with sqlite3.connect(path) as connection:
+        indexes = {
+            row[1]: row[2] for row in connection.execute("PRAGMA index_list(jobs)").fetchall()
+        }
+    assert indexes.get("job_remote_id") == 1
+    first = advance(store, store.create(intent), JobState.SUBMITTING)
+    advance(store, first, JobState.REMOTE, remote_job_id="remote-one")
+    second = advance(store, store.create(_twin_intent(intent, "request-two")), JobState.SUBMITTING)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP INDEX job_remote_id")
+        connection.execute(
+            "UPDATE jobs SET record=json_set(record, '$.remote_job_id', 'remote-one') "
+            "WHERE request_id=?",
+            (second.intent.request_id,),
+        )
+    with pytest.raises(StoreError, match="multiple requests"):
+        JobStore(path, intent.scope)

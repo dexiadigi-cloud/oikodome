@@ -963,6 +963,29 @@ class JobStore:
                     "json_extract(record, '$.intent.film_task.task_id')) "
                     f"WHERE {_FILM_TASK_FILTER}"
                 )
+                # A remote job has at most one local owner in this scope. The
+                # acknowledgement paths check this in their write transaction;
+                # the index makes the database itself reject a second owner.
+                # A store that already holds a duplicate is preserved for
+                # explicit recovery instead of opening with two owners.
+                duplicates = connection.execute(
+                    "SELECT json_extract(record, '$.remote_job_id') FROM jobs WHERE scope=? "
+                    "AND json_valid(record) "
+                    "AND json_extract(record, '$.remote_job_id') IS NOT NULL "
+                    "GROUP BY json_extract(record, '$.remote_job_id') HAVING COUNT(*) > 1",
+                    (self._key,),
+                ).fetchall()
+                if duplicates:
+                    raise StoreError(
+                        f"Remote job {duplicates[0][0]} is saved under multiple "
+                        "requests; preserve the database for recovery"
+                    )
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS job_remote_id ON jobs "
+                    "(scope, json_extract(record, '$.remote_job_id')) "
+                    "WHERE json_valid(record) "
+                    "AND json_extract(record, '$.remote_job_id') IS NOT NULL"
+                )
         except OSError:
             raise StoreError("Could not initialize job storage") from None
 
@@ -1421,6 +1444,13 @@ class JobStore:
             remote = previous.remote_job_id or remote_job_id
             if state == JobState.REMOTE and remote is None:
                 raise ValueError("Reconciliation requires an authoritative remote job identity")
+            if (
+                state == JobState.REMOTE
+                and previous.remote_job_id is None
+                and remote_job_id is not None
+                and self._remote_holder(connection, remote_job_id) is not None
+            ):
+                raise StoreConflict("This cloud job is already saved here; choose another one")
             if previous.remote_job_id is None and state != JobState.REMOTE and remote is not None:
                 raise ValueError("Only remote acknowledgement can bind a remote job identity")
             if state == JobState.DOWNLOADING and not previous.results:
@@ -1450,6 +1480,93 @@ class JobStore:
             )
         return updated
 
+    def _unconfirmed_twin(
+        self, connection, operation, target_id, payload_sha256, request_id, reviewed
+    ):
+        """The earliest unconfirmed twin of this request, if any, in this transaction.
+
+        A twin is another submitting or uncertain record with the same
+        operation, target and payload. Reviewed requests are exempt: the
+        user already checked them and chose to send again.
+        """
+        identifiers = connection.execute(
+            "SELECT request_id FROM jobs WHERE scope=? AND json_valid(record) "
+            "AND json_extract(record, '$.state') IN (?, ?) "
+            "AND json_extract(record, '$.intent.operation')=? "
+            "AND json_extract(record, '$.intent.target_id')=? "
+            "AND json_extract(record, '$.intent.payload_sha256')=? "
+            "AND request_id != ? ORDER BY request_id",
+            (
+                self._key,
+                JobState.SUBMITTING.value,
+                JobState.UNCERTAIN.value,
+                operation,
+                target_id,
+                payload_sha256,
+                request_id,
+            ),
+        ).fetchall()
+        for row in identifiers:
+            if row[0] in reviewed:
+                continue
+            return self._read(connection, row[0])
+        return None
+
+    def claim_submitting(
+        self,
+        request_id,
+        *,
+        expected_revision,
+        operation,
+        target_id,
+        payload_sha256,
+        reviewed=(),
+        claimed_at=None,
+    ):
+        """Atomically refuse unconfirmed twins and claim PREPARED -> SUBMITTING.
+
+        One BEGIN IMMEDIATE transaction checks for another submitting or
+        uncertain record with the same operation, target and payload, then
+        claims this prepared request. Returns (updated, None) on a claim,
+        or (None, twin) when an unreviewed twin blocks it; nothing is
+        written then, and the caller reports the twin. A revision or state
+        mismatch raises StoreConflict, like transition.
+        """
+        _identity(request_id)
+        if claimed_at is not None and _claim_time(claimed_at) is None:
+            raise ValueError("Save a claim time only with the submitting claim")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("A nonnegative expected revision is required")
+        reviewed = frozenset(reviewed)
+        with self._connection(write=True) as connection:
+            previous = self._read(connection, request_id)
+            if previous is None or previous.revision != expected_revision:
+                raise StoreConflict("Job is missing or changed; reload before acting")
+            if previous.state != JobState.PREPARED:
+                raise StoreConflict("Request is no longer prepared; do not resubmit")
+            twin = self._unconfirmed_twin(
+                connection, operation, target_id, payload_sha256, request_id, reviewed
+            )
+            if twin is not None:
+                return None, twin
+            updated = replace(
+                previous,
+                state=JobState.SUBMITTING,
+                revision=previous.revision + 1,
+                claimed_at=claimed_at,
+            )
+            connection.execute(
+                "UPDATE jobs SET revision=?, record=? WHERE scope=? AND request_id=? AND revision=?",
+                (
+                    updated.revision,
+                    _json(asdict(updated)),
+                    self._key,
+                    request_id,
+                    expected_revision,
+                ),
+            )
+        return updated, None
+
     def remote_job_ids(self):
         """Every remote job ID saved in this scope; SQLite selects them, nothing is decoded."""
         with self._connection() as connection:
@@ -1459,6 +1576,15 @@ class JobStore:
                 (self._key,),
             ).fetchall()
         return frozenset(row[0] for row in rows if isinstance(row[0], str))
+
+    def _remote_holder(self, connection, remote_job_id):
+        """The request holding this remote job in this scope, if any."""
+        row = connection.execute(
+            "SELECT request_id FROM jobs WHERE scope=? AND json_valid(record) "
+            "AND json_extract(record, '$.remote_job_id')=? LIMIT 1",
+            (self._key, remote_job_id),
+        ).fetchone()
+        return row[0] if row is not None else None
 
     def link_remote(self, request_id, *, expected_revision, remote_job_id):
         """Bind a user-selected, coordinator-verified job to an unconfirmed request.
@@ -1479,12 +1605,7 @@ class JobStore:
                 or previous.state not in {JobState.SUBMITTING, JobState.UNCERTAIN}
             ):
                 raise StoreConflict("The unconfirmed job changed; inspect it again")
-            holder = connection.execute(
-                "SELECT request_id FROM jobs WHERE scope=? AND json_valid(record) "
-                "AND json_extract(record, '$.remote_job_id')=? LIMIT 1",
-                (self._key, remote_job_id),
-            ).fetchone()
-            if holder is not None:
+            if self._remote_holder(connection, remote_job_id) is not None:
                 raise StoreConflict("This cloud job is already saved here; choose another one")
             updated = replace(
                 previous,
