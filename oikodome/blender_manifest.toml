@@ -4,7 +4,7 @@ schema_version = "1.0.0"
 # (see RENAME-PLAN.md in the project folder). Final from here: Blender
 # scopes preferences and saved scene data by this id.
 id = "oikodome"
-version = "0.14.2"
+version = "0.14.3"
 name = "Oikodome"
 tagline = "AI scene blockout and prompt tools on your own AI endpoint"
 maintainer = "Jeremiah Lee <dexiadigi@gmail.com>"

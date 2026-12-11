@@ -33,7 +33,7 @@ launches a desktop player or plays audio.
 """
 
 import textwrap
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from .costs import format_cu
@@ -49,9 +49,6 @@ LABELS = {
     "recover_download": "Check interrupted download",
     "stop_download": "Stop download",
     "retry_receipt": "Save import receipt",
-    "import_images": "Import saved images",
-    "restore_world": "Restore previous World",
-    "apply_material": "Apply saved material",
     "recover_blockout": "Read saved Blockout plan",
     "mark_reviewed": "Mark reviewed",
     "find_cloud_job": "Find in cloud history",
@@ -98,29 +95,8 @@ RUNNING_WORKFLOW = (
 )
 # Rows about a workflow decision rather than an action; draw_pending shows them too.
 DECISION_ROWS = frozenset({"decision_sending", "decision_error"})
-# One saved result, applied without per-asset choice.
-SINGLE_APPLY = {
-    "import_images": "oikodome.import_saved_images",
-    "apply_material": "oikodome.apply_saved_material",
-}
 # Offered alone on an applied job, these do not reuse its results.
-NOT_REUSE = frozenset({"restore_world", "retry_receipt"})
-# The Render Video first-frame review; the saved view lists its accepted assets.
-FIRST_FRAME_OPERATOR = "oikodome.use_saved_first_frame"
-# Display names of the saved model formats `import_model` can offer.
-MODEL_FORMATS = {
-    "glb": "GLB",
-    "gltf": "glTF",
-    "fbx": "FBX",
-    "obj": "OBJ",
-    "ply": "PLY",
-    "spz": "SPZ",
-    "splat": ".splat",
-}
-# Formats that are always Gaussian splats; a PLY can hold a mesh or splats.
-SPLAT_FORMATS = frozenset({"spz", "splat"})
-# Unit formats a saved mesh edit can apply in place (mesh_result_application.FORMATS).
-MESH_EDIT_FORMATS = frozenset({"glb", "gltf", "fbx", "obj"})
+NOT_REUSE = frozenset({"retry_receipt"})
 # Saved 360 results by range ("ldr" or "hdr"); LDR is never called HDR.
 PANORAMA_LABELS = {
     frozenset({"ldr"}): "360 panorama (LDR)",
@@ -142,14 +118,11 @@ STOP_AUDIO_OPERATOR = "oikodome.stop_saved_audio"
 
 @dataclass(frozen=True, eq=False)
 class ResultTypes:
-    """Saved media types each application accepts; owned by the Blender modules.
+    """Saved media types playback accepts; owned by the Blender modules.
 
-    Model imports and saved mesh edits come from the view's classified import
-    units instead. It holds a mapping, so it compares and hashes by identity.
+    It holds a mapping, so it compares and hashes by identity.
     """
 
-    media: Mapping[str, str]  # media type -> "video" or "audio" strip kind
-    world: Collection[str]
     # media type -> "video" or "audio" for a private player copy and waveform.
     playback: Mapping[str, str] = field(default_factory=dict)
 
@@ -287,22 +260,6 @@ def _review_steps(steps, job):
     return tuple(items)
 
 
-def _per_asset(view, action, operator, label, accepts, job, extra=()):
-    """One control per accepted saved asset; numbering counts every saved asset."""
-    return tuple(
-        SavedJobAction(
-            f"{action}:{asset_id}",
-            action,
-            "apply",
-            label(index, view.asset_types.get(asset_id)),
-            operator=operator,
-            properties=(*job, ("asset_id", asset_id), *extra),
-        )
-        for index, asset_id in enumerate(view.asset_ids, 1)
-        if accepts(view.asset_types.get(asset_id))
-    )
-
-
 def _blockout(review, job):
     action = "recover_blockout"
     if review is not None and review.task is not None:
@@ -333,71 +290,7 @@ def _blockout(review, job):
     return (read,)
 
 
-def _import_units(view, action, job):
-    """One control per importable unit, in classified order; the first is primary.
-
-    `view.meta["import_units"]` holds (key, format, primary) rows that the saved
-    view projects from the saved manifest. Numbering counts every saved asset.
-    """
-    numbers = {asset_id: index for index, asset_id in enumerate(view.asset_ids, 1)}
-    items = []
-    for key, fmt, primary in view.meta.get("import_units", ()):
-        if key not in numbers or fmt not in MODEL_FORMATS:
-            continue
-        name = MODEL_FORMATS[fmt]
-        if fmt in SPLAT_FORMATS:
-            label = f"Import splats: {name}" if primary else f"Import alternate splats: {name}"
-        else:
-            label = f"Import {name} model" if primary else f"Import alternate: {name}"
-        items.append(
-            SavedJobAction(
-                f"{action}:{key}",
-                action,
-                "apply",
-                f"{label} ({numbers[key]})",
-                operator="oikodome.import_saved_model",
-                properties=(*job, ("asset_id", key)),
-            )
-        )
-    return tuple(items)
-
-
-def _mesh_edits(view, action, job):
-    """One in-place control per GLB, glTF, FBX or OBJ unit, in classified order.
-
-    A primary GLB keeps the plain wording; another primary names its format, and
-    an alternate is named like its import. Numbering counts every saved asset.
-    A captured input exported from several objects names how many it edits.
-    """
-    source = action == "apply_mesh_source"
-    count = view.meta.get("mesh_source_objects", 1) if source else 1
-    sources = f"{count} captured sources" if count > 1 else "captured source"
-    text = f"Apply to {sources}" if source else "Apply mesh edit"
-    alternate = f"Apply alternate to {sources}" if source else "Apply alternate mesh edit"
-    numbers = {asset_id: index for index, asset_id in enumerate(view.asset_ids, 1)}
-    items = []
-    for key, fmt, primary in view.meta.get("import_units", ()):
-        if key not in numbers or fmt not in MESH_EDIT_FORMATS:
-            continue
-        name = MODEL_FORMATS[fmt]
-        if not primary:
-            label = f"{alternate}: {name}"
-        else:
-            label = text if fmt == "glb" else f"{text}: {name}"
-        items.append(
-            SavedJobAction(
-                f"{action}:{key}",
-                action,
-                "apply",
-                f"{label} ({numbers[key]})",
-                operator="oikodome.apply_saved_mesh",
-                properties=(*job, ("asset_id", key), ("original_source", source)),
-            )
-        )
-    return tuple(items)
-
-
-def _describe_action(action, view, job, result_types, review, workflow=None):
+def _describe_action(action, view, job, review, workflow=None):
     if action == "recover_blockout":
         return _blockout(review, job)
     if action == "review_step":
@@ -412,67 +305,6 @@ def _describe_action(action, view, job, result_types, review, workflow=None):
             SavedJobAction(
                 action, action, "recover", LABELS[action], operator=LINK_OPERATOR, properties=job
             ),
-        )
-    if action in SINGLE_APPLY:
-        operator = SINGLE_APPLY[action]
-        return (
-            SavedJobAction(
-                action, action, "apply", LABELS[action], operator=operator, properties=job
-            ),
-        )
-    if action == "restore_world":
-        properties = (*job, ("asset_id", ""), ("purpose", "restore_world"))
-        operator = "oikodome.apply_saved_world"
-        return (
-            SavedJobAction(
-                action, action, "apply", LABELS[action], operator=operator, properties=properties
-            ),
-        )
-    if action == "apply_world":
-        # The projection lists World candidates without material maps, which share their
-        # media types, or images whose header shows they are not 2:1. Numbering counts
-        # every saved asset, as the import buttons do.
-        candidates = frozenset(view.meta.get("world_assets", ()))
-        return tuple(
-            SavedJobAction(
-                f"{action}:{asset_id}",
-                action,
-                "apply",
-                f"Set panorama as World ({index})",
-                operator="oikodome.apply_saved_world",
-                properties=(*job, ("asset_id", asset_id), ("purpose", "world")),
-            )
-            for index, asset_id in enumerate(view.asset_ids, 1)
-            if asset_id in candidates and view.asset_types.get(asset_id) in result_types.world
-        )
-    if action in {"apply_mesh", "apply_mesh_source"}:
-        return _mesh_edits(view, action, job)
-    if action == "import_model":
-        return _import_units(view, action, job)
-    if action == "import_media":
-        return _per_asset(
-            view,
-            action,
-            "oikodome.import_saved_media",
-            lambda index, media_type: f"Add {result_types.media[media_type]} strip ({index})",
-            lambda media_type: media_type in result_types.media,
-            job,
-        )
-    if action == "use_first_frame":
-        # Eligibility needs texture roles and receipts, so the owner projects
-        # the accepted asset IDs; numbering still counts every saved asset.
-        accepted = frozenset(view.meta.get("first_frame_assets", ()))
-        return tuple(
-            SavedJobAction(
-                f"{action}:{asset_id}",
-                action,
-                "apply",
-                f"Use as video first frame ({index})",
-                operator=FIRST_FRAME_OPERATOR,
-                properties=(*job, ("asset_id", asset_id)),
-            )
-            for index, asset_id in enumerate(view.asset_ids, 1)
-            if asset_id in accepted
         )
     if action not in RECOVERY_GROUPS:
         raise ValueError(f"No saved-job control describes action {action!r}")
@@ -669,7 +501,7 @@ def describe(
             _note("cloud_lookup", meta["cloud_lookup"], meta.get("cloud_lookup_icon", "INFO"))
         )
     for action in actions:
-        items.extend(_describe_action(action, view, job, result_types, blockout_review, workflow))
+        items.extend(_describe_action(action, view, job, blockout_review, workflow))
     items.extend(_hdri_prefills(view, job))
     items.extend(_prompt_texts(view))
     if state in PLAYBACK_STATES:

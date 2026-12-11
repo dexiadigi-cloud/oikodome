@@ -1,5 +1,11 @@
 # Saved material application
 
+**Retired in 0.14.3:** the **Apply saved material** operator and its saved-job
+descriptor were removed; no current lane produces a saved texture set. This
+document is kept as the specification of the surviving material application
+primitive and `JobSession.apply_recovered_material`, which a future texture
+lane builds on.
+
 The shared saved-job command applies one unambiguous saved texture set to one
 explicitly approved mesh material slot. It creates a new Principled BSDF material,
 loads exact receipt-bound PNG/EXR snapshots as new packed images, and preserves

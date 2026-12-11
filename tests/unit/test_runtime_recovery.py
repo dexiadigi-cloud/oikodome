@@ -12,9 +12,11 @@ revision checks, and the startup check (recommendation 14) reports a
 missing export before an interrupted job needs recovery.
 """
 
+import ast
 import sys
 import types
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -280,6 +282,40 @@ def test_check_recovery_interface_reports_a_missing_state_field(recovery_runtime
     runtime, _session = recovery_runtime
     monkeypatch.delattr(runtime.state, "cloud_lookups")
     assert runtime.check_recovery_interface() == ("cloud_lookups",)
+
+
+def test_blender_modules_only_reference_runtime_exports_that_exist():
+    """Every runtime.<name> reference in the Blender package resolves.
+
+    The saved-result application operators once called eleven runtime
+    functions that did not exist; registered but unreachable from the
+    panel, they would have raised AttributeError only if invoked. They
+    were retired in 0.14.3; this scan keeps the failure class closed.
+    """
+    root = Path(__file__).resolve().parents[2]
+    defined = set()
+    for node in ast.parse((root / "oikodome/blender/runtime.py").read_text()).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        elif isinstance(node, ast.Assign):
+            defined.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            defined.add(node.target.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            defined.update(a.asname or a.name.split(".")[0] for a in node.names)
+    missing = {}
+    for path in sorted((root / "oikodome/blender").rglob("*.py")):
+        if path.name == "runtime.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "runtime"
+                and node.attr not in defined
+            ):
+                missing.setdefault(node.attr, []).append(path.name)
+    assert missing == {}
 
 
 def test_workflow_steps_has_no_projection_without_views(fake_bpy):

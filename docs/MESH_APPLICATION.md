@@ -1,5 +1,11 @@
 # Explicit mesh application
 
+**Retired in 0.14.3:** the saved mesh edit and saved model import operators
+and their saved-job descriptors were removed; no current lane produces those
+saved results. This document is kept as the specification of the surviving
+mesh and model application primitives and the `JobSession` apply seam, which
+future lanes build on.
+
 `scenario.blender.mesh_application.apply_mesh` is a synchronous Blender main-thread
 primitive for applying one already imported mesh to one explicit source object.
 It has no network, import, job, UI or MCP side effects and never reads selection

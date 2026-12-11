@@ -16,16 +16,8 @@ ACTIONS = (
     "cancel",
     "cancel_prepared",
     "recover_download",
-    "retry_receipt",
-    "import_images",
-    "import_media",
-    "import_model",
-    "apply_world",
-    "restore_world",
-    "apply_material",
-    "apply_mesh",
-    "apply_mesh_source",
-    "use_first_frame",
+    "mark_reviewed",
+    "find_cloud_job",
     "recover_blockout",
 )
 ASSETS = {
@@ -103,9 +95,6 @@ class ResultActionTests(unittest.TestCase):
                 "saved_revision": 4,
                 "saved_state": state,
                 "recovery_actions": tuple(actions),
-                # ModelJobs projects the World candidates it found in saved metadata.
-                "world_assets": ("panorama",),
-                "import_units": (("mesh", "glb", True),),
                 **meta,
             }
         )
@@ -123,7 +112,7 @@ class ResultActionTests(unittest.TestCase):
             jobs = SimpleNamespace(recovery=SimpleNamespace(current=lambda *_, r=review: r))
             self.runtime.state.blockout_jobs = jobs
             for action in ACTIONS:
-                view = self.view("applied", (action,), STILL, first_frame_assets=("still",))
+                view = self.view("applied", (action,), STILL)
                 with patch.object(controller, "listening", return_value=listening):
                     items = self.recovery.result_actions(view)
                 for item in items:
@@ -145,15 +134,8 @@ class ResultActionTests(unittest.TestCase):
             operators,
             {
                 "oikodome.recover_job",
-                "oikodome.import_saved_images",
-                "oikodome.import_saved_media",
-                "oikodome.import_saved_model",
-                "oikodome.apply_saved_world",
-                "oikodome.apply_saved_material",
-                "oikodome.apply_saved_mesh",
                 "oikodome.read_saved_blockout",
                 "oikodome.use_saved_blockout",
-                "oikodome.use_saved_first_frame",
                 "oikodome.play_saved_media",
                 "oikodome.play_saved_audio",
                 "oikodome.stop_saved_audio",
@@ -165,10 +147,7 @@ class ResultActionTests(unittest.TestCase):
         self.assertEqual(tuple(entry.identifier for entry in enum), actions)
 
     def test_controls_draw_each_descriptor_in_order_with_exact_text(self):
-        view = self.view(
-            "ready",
-            ("import_media", "import_model", "apply_world", "apply_mesh_source", "retry_receipt"),
-        )
+        view = self.view("ready", ("recover_blockout",))
         items = self.recovery.result_actions(view)
         layout = Layout()
         self.recovery.draw_controls(layout, view)
@@ -180,12 +159,7 @@ class ResultActionTests(unittest.TestCase):
                 if call != ("row",)
             ],
             [
-                "Add video strip (2)",
-                "Add audio strip (3)",
-                "Import GLB model (4)",
-                "Set panorama as World (1)",
-                "Apply to captured source (4)",
-                "Save import receipt",
+                "Read saved Blockout plan",
                 "Play video (2)",
                 "Play in Blender (2)",
                 "Play audio (3)",
@@ -201,12 +175,13 @@ class ResultActionTests(unittest.TestCase):
                 "context_id": "fixture-context",
                 "request_id": "fixture-request",
                 "expected_revision": 4,
-                "asset_id": "mesh",
+                "asset_id": "clip",
+                "player": "SYSTEM",
             },
         )
 
     def test_unprojected_or_unshared_views_draw_nothing(self):
-        unrevised = self.view("ready", ("import_images",))
+        unrevised = self.view("ready", ("refresh",))
         del unrevised.meta["saved_revision"]
         for view in (
             self.view("remote", ("refresh",), shared_job=False),
@@ -217,9 +192,9 @@ class ResultActionTests(unittest.TestCase):
             self.recovery.draw_controls(layout, view)
             self.assertEqual(layout.mock_calls, [])
 
-    def test_world_candidates_use_the_owner_media_types(self):
-        owner = submodule("core.scene.panorama").WORLD_MEDIA_TYPES
-        self.assertIs(self.recovery.RESULT_TYPES.world, owner)
+    def test_playback_uses_the_owner_media_types(self):
+        owner = submodule("core.jobs.playback").PLAYBACK_TYPES
+        self.assertEqual(set(self.recovery.RESULT_TYPES.playback), set(owner))
 
 
 class SavedJobActionTests(unittest.TestCase):

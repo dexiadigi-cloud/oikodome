@@ -1,5 +1,14 @@
 # Blender job contexts
 
+**Retired in 0.14.3:** the saved-result application operators (import saved
+images, media or model; apply saved World, material or mesh edit; use saved
+first frame) and their saved-job descriptors were removed. No current lane
+produces those saved results, no view projection offers them, and the approval
+layer behind them no longer exists. Sections below that describe those flows
+are kept as the specification of the surviving `JobSession` apply seam and
+application primitives, which future lanes build on; they do not describe
+controls the panel offers today.
+
 `scenario.blender.job_session.JobSession` owns one explicitly selected SDK
 connection, scoped store, coordinator and worker pool. Extension registration
 installs file, dependency, frame, undo and redo hooks; it creates no session,

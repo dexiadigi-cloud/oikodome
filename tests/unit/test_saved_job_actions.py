@@ -10,17 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 from oikodome.core.jobs.playback import PLAYBACK_TYPES
-from oikodome.core.scene.panorama import WORLD_MEDIA_TYPES
 from oikodome.core.ui import saved_job_actions as sja
 
 ROOT = Path(__file__).resolve().parents[2]
-TYPES = sja.ResultTypes(
-    media={"video/mp4": "video", "video/webm": "video", "audio/wav": "audio"},
-    world=WORLD_MEDIA_TYPES,
-)
+TYPES = sja.ResultTypes()
 PLAYABLE = sja.ResultTypes(
-    media=TYPES.media,
-    world=TYPES.world,
     playback={media_type: kind for media_type, (kind, _) in PLAYBACK_TYPES.items()},
 )
 CONTEXT = "context-token"
@@ -28,9 +22,6 @@ JOB = (("context_id", CONTEXT), ("request_id", "request"), ("expected_revision",
 
 
 def view(actions=(), state="remote", assets=(), **meta):
-    # ModelJobs projects import units from the manifest; GLBs stand in here.
-    glbs = [asset_id for asset_id, media_type in assets if media_type == "model/gltf-binary"]
-    units = tuple((asset_id, "glb", index == 0) for index, asset_id in enumerate(glbs))
     return SimpleNamespace(
         local_id="request",
         asset_ids=[asset_id for asset_id, _ in assets],
@@ -40,7 +31,6 @@ def view(actions=(), state="remote", assets=(), **meta):
             "saved_revision": 7,
             "saved_state": state,
             "recovery_actions": tuple(actions),
-            "import_units": units,
             **meta,
         },
     )
@@ -65,18 +55,8 @@ def recover(action, group):
     )
 
 
-def asset(action, operator, label, asset_id, **extra):
-    return (
-        f"{action}:{asset_id}",
-        "apply",
-        operator,
-        label,
-        "NONE",
-        dict(JOB, asset_id=asset_id, **extra),
-    )
-
-
-APPLICATION_ACTIONS = (
+# Saved-result application actions retired in 0.14.3 with their operators.
+RETIRED_APPLICATION_ACTIONS = (
     "import_images",
     "import_media",
     "import_model",
@@ -87,17 +67,13 @@ APPLICATION_ACTIONS = (
     "apply_mesh_source",
     "use_first_frame",
 )
-VOCABULARY = (*sja.RECOVERY_ACTIONS, *APPLICATION_ACTIONS, "recover_blockout")
+VOCABULARY = (*sja.RECOVERY_ACTIONS, "recover_blockout")
 ASSETS = (
     ("clip", "video/webm"),
     ("panorama", "image/exr"),
     ("mesh", "model/gltf-binary"),
     ("still", "image/png"),
 )
-# ModelJobs projects World candidates as world_assets.
-WORLD = {"world_assets": ("panorama",)}
-# ModelJobs projects the stills a first-frame review accepts.
-FIRST_FRAME = {"first_frame_assets": ("still",)}
 AWAITING = (
     "awaiting_review",
     "status",
@@ -144,6 +120,14 @@ def test_removed_recovery_actions_have_no_saved_job_control():
     for action in ("stop_download", "retry_receipt", "read_prompt_text"):
         with pytest.raises(ValueError, match="No saved-job control"):
             sja.describe(view((action,), "downloading"), CONTEXT, TYPES)
+
+
+def test_retired_application_actions_have_no_saved_job_control():
+    # Retired in 0.14.3 with their operators: no lane produces these saved
+    # results and no projection offers them, so no view may offer them.
+    for action in RETIRED_APPLICATION_ACTIONS:
+        with pytest.raises(ValueError, match="No saved-job control"):
+            sja.describe(view((action,), "ready", ASSETS), CONTEXT, TYPES)
 
 
 def test_waiting_workflow_step_is_a_status_row_before_the_recovery_controls():
@@ -316,263 +300,11 @@ def test_review_labels_name_what_the_step_asks_for():
     assert sja.step_label(unreadable) == "Review blocked selection"
 
 
-def test_ready_images_offer_import_world_and_material_then_await_review():
-    assets = (
-        ("first", "image/png"),
-        ("depth", "image/webp"),
-        ("second", "image/jpeg"),
-        ("third", "image/x-exr"),
-    )
-    actions = ("import_images", "apply_world", "apply_material")
-    candidates = ("first", "second", "third")
-    items = sja.describe(view(actions, "ready", assets, world_assets=candidates), CONTEXT, TYPES)
-    world = "oikodome.apply_saved_world"
-    assert rows(items) == [
-        ("import_images", "apply", "oikodome.import_saved_images", "Import saved images", "NONE", dict(JOB)),
-        # World numbering counts every saved asset, as the per-asset imports do.
-        asset("apply_world", world, "Set panorama as World (1)", "first", purpose="world"),
-        asset("apply_world", world, "Set panorama as World (3)", "second", purpose="world"),
-        asset("apply_world", world, "Set panorama as World (4)", "third", purpose="world"),
-        ("apply_material", "apply", "oikodome.apply_saved_material", "Apply saved material", "NONE", dict(JOB)),
-        AWAITING,
-    ]  # fmt: skip
-
-
-def test_world_offers_only_projected_candidates_of_an_accepted_media_type():
-    # A 3D package: its PBR maps share PNG with panoramas but are not projected.
-    assets = (
-        ("mesh", "model/gltf-binary"),
-        ("albedo", "image/png"),
-        ("panorama", "image/png"),
-        ("normal", "image/png"),
-        ("depth", "image/webp"),
-    )
-    subject = view(("apply_world",), "ready", assets, world_assets=("panorama", "depth"))
-    items = sja.describe(subject, CONTEXT, TYPES)
-    world = "oikodome.apply_saved_world"
-    assert rows(items) == [
-        asset("apply_world", world, "Set panorama as World (3)", "panorama", purpose="world"),
-        AWAITING,
-    ]
-    # Without a projected candidate list, nothing is offered as a World.
-    unprojected = view(("apply_world",), "ready", assets)
-    assert [item.key for item in sja.describe(unprojected, CONTEXT, TYPES)] == ["awaiting_review"]
-
-
-def test_media_and_model_controls_number_every_saved_asset():
-    assets = (
-        ("clip", "video/mp4"),
-        ("texture", "image/png"),
-        ("sound", "audio/wav"),
-        ("mesh", "model/gltf-binary"),
-        ("unknown", None),
-        ("variant", "model/gltf-binary"),
-    )
-    actions = ("import_media", "import_model", "apply_mesh", "apply_mesh_source")
-    items = sja.describe(view(actions, "apply_failed", assets), CONTEXT, TYPES)
-    media, model, mesh = (
-        "oikodome.import_saved_media",
-        "oikodome.import_saved_model",
-        "oikodome.apply_saved_mesh",
-    )
-    assert rows(items) == [
-        asset("import_media", media, "Add video strip (1)", "clip"),
-        asset("import_media", media, "Add audio strip (3)", "sound"),
-        asset("import_model", model, "Import GLB model (4)", "mesh"),
-        asset("import_model", model, "Import alternate: GLB (6)", "variant"),
-        asset("apply_mesh", mesh, "Apply mesh edit (4)", "mesh", original_source=False),
-        # In place, an alternate GLB is named as its import is.
-        asset(
-            "apply_mesh",
-            mesh,
-            "Apply alternate mesh edit: GLB (6)",
-            "variant",
-            original_source=False,
-        ),
-        asset(
-            "apply_mesh_source",
-            mesh,
-            "Apply to captured source (4)",
-            "mesh",
-            original_source=True,
-        ),
-        asset(
-            "apply_mesh_source",
-            mesh,
-            "Apply alternate to captured source: GLB (6)",
-            "variant",
-            original_source=True,
-        ),
-        AWAITING,
-    ]
-    # In-place edits stage a classified unit; an unclassified GLB offers none.
-    unclassified = view(("apply_mesh",), "apply_failed", assets, import_units=())
-    assert [item.key for item in sja.describe(unclassified, CONTEXT, TYPES)] == ["awaiting_review"]
-
-
-def test_mesh_edits_name_fbx_obj_and_gltf_units_and_skip_splats_and_ply():
-    # A UV job: FBX first, two OBJ alternates, maps; then other formats.
-    assets = (
-        ("albedo", "image/png"),
-        ("fbx", "model/x-fbx"),
-        ("obj-a", "model/obj"),
-        ("obj-b", "model/obj"),
-        ("gltf", "model/gltf+json"),
-        ("ply", "model/ply"),
-        ("spz", "model/spz"),
-    )
-    units = (
-        ("fbx", "fbx", True),
-        ("gltf", "gltf", False),
-        ("obj-a", "obj", False),
-        ("obj-b", "obj", False),
-        ("ply", "ply", False),
-        ("spz", "spz", False),
-    )
-    actions = ("apply_mesh", "apply_mesh_source")
-    subject = view(actions, "ready", assets, import_units=units)
-    mesh = "oikodome.apply_saved_mesh"
-    edit = {"original_source": False}
-    source = {"original_source": True}
-    assert rows(sja.describe(subject, CONTEXT, TYPES)) == [
-        asset("apply_mesh", mesh, "Apply mesh edit: FBX (2)", "fbx", **edit),
-        asset("apply_mesh", mesh, "Apply alternate mesh edit: glTF (5)", "gltf", **edit),
-        asset("apply_mesh", mesh, "Apply alternate mesh edit: OBJ (3)", "obj-a", **edit),
-        asset("apply_mesh", mesh, "Apply alternate mesh edit: OBJ (4)", "obj-b", **edit),
-        asset("apply_mesh_source", mesh, "Apply to captured source: FBX (2)", "fbx", **source),
-        asset(
-            "apply_mesh_source",
-            mesh,
-            "Apply alternate to captured source: glTF (5)",
-            "gltf",
-            **source,
-        ),
-        asset(
-            "apply_mesh_source",
-            mesh,
-            "Apply alternate to captured source: OBJ (3)",
-            "obj-a",
-            **source,
-        ),
-        asset(
-            "apply_mesh_source",
-            mesh,
-            "Apply alternate to captured source: OBJ (4)",
-            "obj-b",
-            **source,
-        ),
-        AWAITING,
-    ]
-    # A primary GLB keeps the plain wording beside an alternate OBJ.
-    remesh = view(
-        ("apply_mesh",),
-        "ready",
-        (("glb", "model/gltf-binary"), ("obj", "model/obj")),
-        import_units=(("glb", "glb", True), ("obj", "obj", False)),
-    )
-    assert [item.label for item in sja.describe(remesh, CONTEXT, TYPES)][:2] == [
-        "Apply mesh edit (1)",
-        "Apply alternate mesh edit: OBJ (2)",
-    ]
-
-
-def test_captured_source_controls_count_several_exported_objects():
-    assets = (("mesh", "model/gltf-binary"), ("variant", "model/gltf-binary"))
-    actions = ("apply_mesh", "apply_mesh_source")
-    labels = [
-        item.label
-        for item in sja.describe(
-            view(actions, "ready", assets, mesh_source_objects=3), CONTEXT, TYPES
-        )
-    ]
-    # The generic edit still reviews one active mesh.
-    assert labels[:4] == [
-        "Apply mesh edit (1)",
-        "Apply alternate mesh edit: GLB (2)",
-        "Apply to 3 captured sources (1)",
-        "Apply alternate to 3 captured sources: GLB (2)",
-    ]
-    single = view(actions, "ready", assets, mesh_source_objects=1)
-    assert [item.label for item in sja.describe(single, CONTEXT, TYPES)][2] == (
-        "Apply to captured source (1)"
-    )
-    # Another primary format is named after the count, as for one source.
-    units = (("mesh", "fbx", True), ("variant", "obj", False))
-    other = view(("apply_mesh_source",), "ready", assets, import_units=units, mesh_source_objects=3)
-    assert [item.label for item in sja.describe(other, CONTEXT, TYPES)][:2] == [
-        "Apply to 3 captured sources: FBX (1)",
-        "Apply alternate to 3 captured sources: OBJ (2)",
-    ]
-
-
-def test_model_imports_follow_the_projected_units_in_classified_order():
-    assets = (
-        ("texture", "image/png"),
-        ("material", "model/mtl"),
-        ("obj", "model/obj"),
-        ("fbx", "application/vnd.autodesk.fbx"),
-        ("gltf", "model/gltf+json"),
-        ("ply", "model/ply"),
-        ("glb", "model/glb"),
-        ("spz", "model/spz"),
-        ("splat", "model/splat"),
-        ("sog", "model/sog"),
-    )
-    units = (
-        ("glb", "glb", True),
-        ("gltf", "gltf", False),
-        ("fbx", "fbx", False),
-        ("obj", "obj", False),
-        ("ply", "ply", False),
-        ("spz", "spz", False),
-        ("splat", "splat", False),
-        # Unknown formats or keys never become controls.
-        ("sog", "sog", False),
-        ("missing", "obj", False),
-    )
-    subject = view(("import_model",), "ready", assets, import_units=units)
-    model = "oikodome.import_saved_model"
-    assert rows(sja.describe(subject, CONTEXT, TYPES)) == [
-        asset("import_model", model, "Import GLB model (7)", "glb"),
-        asset("import_model", model, "Import alternate: glTF (5)", "gltf"),
-        asset("import_model", model, "Import alternate: FBX (4)", "fbx"),
-        asset("import_model", model, "Import alternate: OBJ (3)", "obj"),
-        asset("import_model", model, "Import alternate: PLY (6)", "ply"),
-        asset("import_model", model, "Import alternate splats: SPZ (8)", "spz"),
-        asset("import_model", model, "Import alternate splats: .splat (9)", "splat"),
-        AWAITING,
-    ]
-    # Another unit is primary when this release cannot import the first one.
-    alternates = view(("import_model",), "ready", assets, import_units=units[1:2])
-    assert [item.label for item in sja.describe(alternates, CONTEXT, TYPES)][:1] == [
-        "Import alternate: glTF (5)"
-    ]
-    splats = view(("import_model",), "ready", assets, import_units=(("spz", "spz", True),))
-    assert [item.label for item in sja.describe(splats, CONTEXT, TYPES)][:1] == [
-        "Import splats: SPZ (8)"
-    ]
-    assert sja.describe(view(("import_model",), "applied", assets), CONTEXT, TYPES)[1:] == ()
-
-
 def test_applied_results_show_reuse_only_with_a_reuse_action():
-    restore = (
-        "restore_world",
-        "apply",
-        "oikodome.apply_saved_world",
-        "Restore previous World",
-        "NONE",
-        dict(JOB, asset_id="", purpose="restore_world"),
-    )
-    only_restore = sja.describe(view(("restore_world",), "applied"), CONTEXT, TYPES)
-    assert rows(only_restore) == [restore]
-    reuse = sja.describe(
-        view(("import_images", "restore_world"), "applied", (("a", "image/png"),)),
-        CONTEXT,
-        TYPES,
-    )
+    assert sja.describe(view((), "applied"), CONTEXT, TYPES) == ()
+    reuse = sja.describe(view(("recover_blockout",), "applied"), CONTEXT, TYPES)
     assert rows(reuse)[0] == REUSE
-    assert rows(reuse)[-1] == restore
-    assert [item.key for item in reuse] == ["reuse", "import_images", "restore_world"]
+    assert [item.key for item in reuse] == ["reuse", "recover_blockout"]
 
 
 @pytest.mark.parametrize(
@@ -649,9 +381,7 @@ def test_blockout_recovery_follows_the_current_scene_review(review, expected):
 def test_every_offered_action_is_described_with_unique_keys_and_its_action_name():
     for state, length in itertools.product(("ready", "applied"), (1, 2)):
         for actions in itertools.combinations(VOCABULARY, length):
-            items = sja.describe(
-                view(actions, state, ASSETS, **WORLD, **FIRST_FRAME), CONTEXT, TYPES
-            )
+            items = sja.describe(view(actions, state, ASSETS), CONTEXT, TYPES)
             keys = [item.key for item in items]
             assert len(keys) == len(set(keys)), actions
             offered = {item.action for item in items if item.operator is not None}
@@ -678,14 +408,14 @@ def test_unknown_actions_fail_instead_of_disappearing():
 
 
 def test_descriptors_are_immutable_and_reading_does_not_change_the_view():
-    subject = view(("import_model",), "ready", (("mesh", "model/gltf-binary"),))
+    subject = view(("recover_blockout",), "ready", (("mesh", "model/gltf-binary"),))
     before = (list(subject.asset_ids), dict(subject.asset_types), dict(subject.meta))
     item = sja.describe(subject, CONTEXT, TYPES)[0]
     with pytest.raises(AttributeError):
         item.label = "Changed"
     assert (subject.asset_ids, subject.asset_types, subject.meta) == before
     # Result types hold a mapping yet stay usable as a key, by identity.
-    assert {TYPES: True}[TYPES] and TYPES != sja.ResultTypes({}, frozenset())
+    assert {TYPES: True}[TYPES] and TYPES != sja.ResultTypes(playback={})
 
 
 def test_core_descriptor_source_stays_free_of_blender():
@@ -699,54 +429,17 @@ def test_core_descriptor_source_stays_free_of_blender():
     assert modules == {"collections", "costs", "dataclasses", "textwrap"}
 
 
-def test_first_frame_controls_follow_the_projected_stills_and_number_every_asset():
-    assets = (
-        ("clip", "video/mp4"),
-        ("colour", "image/png"),
-        ("normal", "image/png"),
-        ("base", "image/webp"),
-    )
-    accepted = {"first_frame_assets": ("colour", "base")}
-    first_frame = sja.FIRST_FRAME_OPERATOR
-    ready = sja.describe(view(("use_first_frame",), "ready", assets, **accepted), CONTEXT, TYPES)
-    assert rows(ready) == [
-        asset("use_first_frame", first_frame, "Use as video first frame (2)", "colour"),
-        asset("use_first_frame", first_frame, "Use as video first frame (4)", "base"),
-        AWAITING,
-    ]
-    assert first_frame == "oikodome.use_saved_first_frame"
-    # The media type alone never offers a still: a normal map is a PNG too.
-    unprojected = sja.describe(view(("use_first_frame",), "ready", assets), CONTEXT, TYPES)
-    assert rows(unprojected) == [AWAITING]
-    # On a completed job it is a reuse action like any other saved application.
-    applied = sja.describe(
-        view(("import_images", "use_first_frame"), "applied", assets, **accepted), CONTEXT, TYPES
-    )
-    assert [item.key for item in applied] == [
-        "reuse",
-        "import_images",
-        "use_first_frame:colour",
-        "use_first_frame:base",
-    ]
-
-
 def test_session_import_notices_are_status_rows_after_the_controls():
     notices = ("Shown as points: 12 of 40 splats", "This SPZ declares extensions; check its axes")
-    subject = view(
-        ("import_model",),
-        "applied",
-        (("spz", "model/spz"),),
-        import_units=(("spz", "spz", True),),
-        import_notices=notices,
-    )
+    subject = view(("recover_blockout",), "applied", import_notices=notices)
     items = sja.describe(subject, CONTEXT, TYPES)
     assert [(item.key, item.group, item.operator, item.label, item.icon) for item in items] == [
         ("reuse", "status", None, "Reuse saved results", "FILE_REFRESH"),
         (
-            "import_model:spz",
-            "apply",
-            "oikodome.import_saved_model",
-            "Import splats: SPZ (1)",
+            "recover_blockout",
+            "recover",
+            "oikodome.read_saved_blockout",
+            "Read saved Blockout plan",
             "NONE",
         ),
         ("import_notice:0", "status", None, notices[0], "INFO"),
@@ -768,7 +461,7 @@ def prefill(asset_id, index):
 def test_saved_360_results_are_labelled_and_ldr_ones_prefill_make_hdri():
     panoramas = {"flat": "ldr", "exr": "hdr", "second": "ldr"}
     subject = view(
-        ("apply_world",),
+        (),
         "ready",
         (
             ("flat", "image/png"),
@@ -778,14 +471,10 @@ def test_saved_360_results_are_labelled_and_ldr_ones_prefill_make_hdri():
         ),
         panoramas=panoramas,
         panorama_inputs=("flat", "second"),
-        world_assets=("flat", "exr", "plain", "second"),
     )
     items = rows(sja.describe(subject, CONTEXT, TYPES))
-    world = [item for item in items if item[0].startswith("apply_world")]
     assert items[0] == ("panorama", "status", None, "360 panorama and HDR environment", "WORLD", {})
-    # The World candidates keep their own label and numbering.
-    assert [item[3] for item in world] == [f"Set panorama as World ({n})" for n in range(1, 5)]
-    assert items[len(world) + 1 :] == [
+    assert items[1:] == [
         prefill("flat", 1),
         prefill("second", 2),
         (
@@ -868,11 +557,8 @@ def test_downloaded_media_offer_players_waveform_and_the_system_player_in_rows()
         ("mesh", "model/gltf-binary"),
         ("stem", "audio/flac"),
     )
-    items = sja.describe(view(("import_media",), "ready", assets), CONTEXT, PLAYABLE)
-    media = "oikodome.import_saved_media"
+    items = sja.describe(view((), "ready", assets), CONTEXT, PLAYABLE)
     assert rows(items) == [
-        asset("import_media", media, "Add video strip (1)", "clip"),
-        asset("import_media", media, "Add audio strip (3)", "sound"),
         *play("clip", 1, "video"),
         *play("sound", 3, "audio"),
         *play("stem", 5, "audio"),
@@ -958,9 +644,9 @@ def test_make_hdri_is_offered_on_settled_states_and_absent_without_ldr_inputs(st
 
 
 def test_views_without_projection_keep_their_previous_descriptors():
-    plain = view(("import_images",), "ready", (("image", "image/png"),))
+    plain = view(("recover_blockout",), "ready", (("image", "image/png"),))
     assert [item.key for item in sja.describe(plain, CONTEXT, TYPES)] == [
-        "import_images",
+        "recover_blockout",
         "awaiting_review",
     ]
 

@@ -1,5 +1,11 @@
 # Local panorama World application
 
+**Retired in 0.14.3:** the **Set panorama as World** and **Restore previous
+World** operators and their saved-job descriptors were removed; no current
+lane produces a saved panorama result. This document is kept as the
+specification of the surviving World application primitive and
+`JobSession.apply_recovered_world`, which a future environment lane builds on.
+
 `scenario.blender.world_application.apply_world(scene, filepath, *, expected_receipt=None, media_type=None)`
 is a synchronous, main-thread primitive for an explicitly selected scene. It
 creates a packed image and a separate World with an equirectangular Environment
